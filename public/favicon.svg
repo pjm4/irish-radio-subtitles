@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42.6%" r="63%">
+      <stop offset="0%" stop-color="#273B2A" />
+      <stop offset="58%" stop-color="#19241B" />
+      <stop offset="100%" stop-color="#111612" />
+    </radialGradient>
+    <linearGradient id="wave" x1="54" y1="29.5" x2="54" y2="60.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D2F2D3" />
+      <stop offset="55%" stop-color="#AECFAF" />
+      <stop offset="100%" stop-color="#8AB48C" />
+    </linearGradient>
+  </defs>
+  <rect width="108" height="108" rx="24" fill="url(#bg)" />
+  <circle cx="54" cy="54" r="39" fill="#4F6D52" fill-opacity="0.12" />
+  <circle cx="54" cy="54" r="34" fill="none" stroke="#AECFAF" stroke-opacity="0.18" stroke-width="1" />
+  <path d="M31.6,41.2 L31.6,48.8 M42.8,35.4 L42.8,54.6 M54.0,29.8 L54.0,60.2 M65.2,35.4 L65.2,54.6 M76.4,41.2 L76.4,48.8"
+        fill="none" stroke="url(#wave)" stroke-width="6.4" stroke-linecap="round" />
+  <path d="M33.2,69.6 L47.6,69.6" fill="none" stroke="#CBEDCC" stroke-width="5.2" stroke-linecap="round" />
+  <path d="M58.0,69.6 L74.8,69.6" fill="none" stroke="#E1E3DE" stroke-width="5.2" stroke-linecap="round" />
+  <path d="M40.4,78.8 L67.6,78.8" fill="none" stroke="#E2C195" stroke-width="4.8" stroke-linecap="round" />
+</svg>

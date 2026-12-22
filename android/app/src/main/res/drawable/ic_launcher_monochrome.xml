@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Soundwave bars -->
+    <path
+        android:pathData="M34.8,41.9 L34.8,48.1 M44.4,36.9 L44.4,53.1 M54.0,32.5 L54.0,57.5 M63.6,36.9 L63.6,53.1 M73.2,41.9 L73.2,48.1"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.4" />
+
+    <!-- Irish subtitle line (two word pills) -->
+    <path
+        android:pathData="M36.2,67.4 L48.6,67.4 M57.4,67.4 L71.8,67.4"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.4" />
+
+    <!-- English subtitle line -->
+    <path
+        android:pathData="M42.4,75.2 L65.6,75.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.0" />
+</vector>

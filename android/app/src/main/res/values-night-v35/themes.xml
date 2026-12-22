@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.CloisGaeilge" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0F1415</item>
+        <item name="android:windowSplashScreenBackground">#0F1415</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_emblem_dark</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#0F1415</item>
+    </style>
+</resources>

@@ -1,0 +1,10 @@
+{
+  "name": "clois-gaeilge-yamnet-gate",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Local YAMNet ONNX audio classifier for shadow-mode and hybrid speech/music gating",
+  "dependencies": {
+    "onnxruntime-node": "^1.31.1"
+  }
+}

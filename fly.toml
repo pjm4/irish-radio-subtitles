@@ -1,0 +1,54 @@
+# Fly.io configuration for Clois Gaeilge (server.mjs + publisher/hls-publisher.mjs)
+# Replace `app` with your own globally unique Fly.io app name before deploying.
+# Always deploy single-instance (--ha=false) so only one HLS publisher transcribes live audio.
+
+app = "clois-gaeilge"
+primary_region = "lhr"
+swap_size_mb = 256
+kill_signal = "SIGTERM"
+kill_timeout = "10s"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  HOST = "0.0.0.0"
+  PORT = "3456"
+  TRUST_PROXY = "true"
+  ALLOW_PUBLIC_TRANSCRIBE = "false"
+  # Set to "true" only if intentionally serving /data/live_hls_subtitles.json without X-App-Secret
+  PUBLIC_HLS_FEED = "false"
+  HLS_PAIR_SEGMENTS = "1"
+  HLS_CONCURRENCY = "3"
+  NODE_MAX_OLD_SPACE_MB = "96"
+  YAMNET_MODE = "hybrid"
+
+[http_service]
+  internal_port = 3456
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 50
+    hard_limit = 100
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "15s"
+    method = "GET"
+    path = "/healthz"
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory = "256mb"
+
+[mounts]
+  source = "clois_data"
+  destination = "/data"

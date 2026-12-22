@@ -1,0 +1,38 @@
+# Copy relevant entries into android/local.properties (which is gitignored; Android Studio
+# also writes `sdk.dir=...` into android/local.properties automatically).
+#
+# SECURITY WARNING:
+# - Never put ABAIR_KEY or GEMINI_API_KEY in the Android app; keep them strictly in backend .env.
+# - Anything set here is compiled into BuildConfig inside the APK and can be extracted from a
+#   distributed APK. Only populate CLOIS_APP_SECRET for personal or self-hosted builds.
+#   Leave it blank before building any publicly distributed APK.
+
+# Subtitle feed JSON endpoint (defaults to Android Emulator localhost -> host machine port 3456)
+# Examples:
+#   Emulator:       http://10.0.2.2:3456/data/live_hls_subtitles.json
+#   USB adb reverse: http://127.0.0.1:3456/data/live_hls_subtitles.json
+#   Same Wi-Fi LAN: http://<your-pc-lan-ip>:3456/data/live_hls_subtitles.json  (debug builds only)
+#   Cloud / R2:     https://subs.yourdomain.com/live/subtitles.json
+CLOIS_SUBTITLES_URL=http://10.0.2.2:3456/data/live_hls_subtitles.json
+
+# Optional: override listener presence heartbeat URL (auto-derived for local / Fly.io servers;
+# only needed when using Cloudflare R2 with a separate presence worker).
+# CLOIS_PRESENCE_URL=https://presence.yourdomain.com/ping
+
+# Optional (debug builds only by default): shared secret matching server APP_SECRET (X-App-Secret).
+# Release builds automatically strip this to "" unless CLOIS_ALLOW_RELEASE_SECRETS=true is set.
+# CLOIS_APP_SECRET=
+
+# Optional: set true ONLY when building a private, non-public release APK that needs embedded secrets.
+# CLOIS_ALLOW_RELEASE_SECRETS=false
+
+# Optional: override the live RTÉ Raidió na Gaeltachta HLS stream manifest URL.
+# CLOIS_STREAM_URL=https://www.rte.ie/manifests/rnag.m3u8
+
+# Optional: release versioning & Play Store upload keystore signing (keep keystore outside repo).
+# CLOIS_VERSION_CODE=1
+# CLOIS_VERSION_NAME=1.0.0
+# CLOIS_RELEASE_STORE_FILE=C:/path/to/upload-keystore.jks
+# CLOIS_RELEASE_STORE_PASSWORD=
+# CLOIS_RELEASE_KEY_ALIAS=
+# CLOIS_RELEASE_KEY_PASSWORD=

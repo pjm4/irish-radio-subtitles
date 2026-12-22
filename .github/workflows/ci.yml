@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend-and-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Syntax check Node scripts
+        run: |
+          node --check server.mjs
+          node --check ad-cache.mjs
+          node --check publisher/hls-publisher.mjs
+          node --check publisher/yamnet/yamnet-gate.mjs
+          node --check publisher/yamnet/download-model.mjs
+          node --check cloudflare-worker/presence-worker.js
+      - name: Syntax check web inline JS
+        run: |
+          node -e "const fs=require('fs');const m=fs.readFileSync('public/index.html','utf8').match(/<script>([\s\S]*?)<\/script>/);if(!m)throw new Error('No script tag');new Function(m[1]);console.log('index.html JS OK');"
+      - name: Run Node tests
+        run: node --test tests/*.test.mjs
+
+  rust-aac-decoder:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check pure-Rust Symphonia AAC decoder
+        working-directory: publisher/yamnet/aac-dec
+        run: cargo check --release --locked
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run Android unit tests and release assemble
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease

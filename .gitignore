@@ -1,0 +1,38 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Downloaded / live radio MP3 cache
+public/media/
+
+# Local runtime state
+public/data/abair_jobs.json
+public/data/gemini_usage.json
+public/data/live_hls_subtitles.json
+public/data/live_hls_subtitles.json.tmp.*
+public/data/yamnet_shadow.jsonl
+public/data/ad_subtitles_cache.json
+public/data/word_translations_cache.json
+
+# Local YAMNet prototype packages & model weights
+node_modules/
+publisher/yamnet/node_modules/
+publisher/yamnet/models/
+publisher/yamnet/aac-dec/target/
+
+# Android build artifacts & local SDK config
+android/.gradle/
+android/.kotlin/
+android/.idea/
+android/build/
+android/app/build/
+android/local.properties
+*.iml
+
+# Local AI agent skills / runbooks
+.agents/
+
+# OS / editor files
+.DS_Store
+Thumbs.db
