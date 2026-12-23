@@ -6,7 +6,7 @@ license = "Apache-2.0"
 description = "Fast pure-Rust ADTS AAC-LC to 16 kHz mono f32 PCM decoder using Symphonia (MPL-2.0)"
 
 [dependencies]
-symphonia = { version = "0.5.4", default-features = false, features = ["aac", "opt-simd"] }
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "opt-simd"] }
 
 [profile.release]
 opt-level = 3
