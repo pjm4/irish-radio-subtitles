@@ -116,10 +116,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             0
         };
-    let mut src_channels: u32 = track
-        .codec_params
-        .channels
-        .map_or(0, |c| c.count() as u32);
+    let mut src_channels: u32 = track.codec_params.channels.map_or(0, |c| c.count() as u32);
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
 
     loop {
