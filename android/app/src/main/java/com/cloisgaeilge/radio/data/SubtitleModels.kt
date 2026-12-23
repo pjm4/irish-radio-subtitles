@@ -80,6 +80,7 @@ data class AdSubtitleCue(
 data class AdSubtitleEntry(
     val cacheKey: String,
     val adId: String,
+    val adIds: List<String> = emptyList(),
     val tlenMs: Long,
     val durationMs: Long,
     val status: String,
@@ -89,6 +90,11 @@ data class AdSubtitleEntry(
 ) {
     val isIrish: Boolean
         get() = status.equals("irish", ignoreCase = true) && cues.isNotEmpty()
+
+    fun matchesAdId(targetAdId: String): Boolean {
+        if (targetAdId.isBlank()) return false
+        return adId == targetAdId || adIds.contains(targetAdId)
+    }
 }
 
 data class MatchedAdSubtitles(

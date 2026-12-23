@@ -1,7 +1,17 @@
-# Environment & secrets
+# Environment, secrets & signing material
 .env
 .env.*
 !.env.example
+*.jks
+*.keystore
+*.p12
+*.pem
+
+# Audio captures & compiled mobile packages
+*.mp3
+*.aac
+*.apk
+*.aab
 
 # Downloaded / live radio MP3 cache
 public/media/
@@ -10,7 +20,7 @@ public/media/
 public/data/abair_jobs.json
 public/data/gemini_usage.json
 public/data/live_hls_subtitles.json
-public/data/live_hls_subtitles.json.tmp.*
+public/data/*.tmp.*
 public/data/yamnet_shadow.jsonl
 public/data/ad_subtitles_cache.json
 public/data/word_translations_cache.json

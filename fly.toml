@@ -16,6 +16,7 @@ kill_timeout = "10s"
   HOST = "0.0.0.0"
   PORT = "3456"
   TRUST_PROXY = "true"
+  ENABLE_LIVE_DVR = "false"
   ALLOW_PUBLIC_TRANSCRIBE = "false"
   # Set to "true" only if intentionally serving /data/live_hls_subtitles.json without X-App-Secret
   PUBLIC_HLS_FEED = "false"
@@ -23,6 +24,11 @@ kill_timeout = "10s"
   HLS_CONCURRENCY = "3"
   NODE_MAX_OLD_SPACE_MB = "96"
   YAMNET_MODE = "hybrid"
+  # Hard daily Gemini safety ceilings (resets Midnight UTC, persisted on /data)
+  GEMINI_DAILY_MAX_CALLS = "4000"
+  GEMINI_DAILY_MAX_TOKENS = "1500000"
+  WORD_TRANSLATE_DAILY_MAX_CALLS = "1500"
+  AD_SUBMIT_DAILY_MAX_CALLS = "30"
 
 [http_service]
   internal_port = 3456

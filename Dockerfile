@@ -25,10 +25,9 @@ ENV BUILD_SHA=${BUILD_SHA} \
     HOST=0.0.0.0 \
     PORT=3456 \
     TRUST_PROXY=true \
+    ENABLE_LIVE_DVR=false \
     ALLOW_PUBLIC_TRANSCRIBE=false \
     NODE_MAX_OLD_SPACE_MB=96
-
-ARG TARGETARCH
 
 # Install MIT onnxruntime-node, prune non-matching OS/arch binaries, and fetch SHA-256 verified Apache-2.0 YAMNet
 COPY publisher/yamnet/package.json publisher/yamnet/package-lock.json ./publisher/yamnet/
@@ -37,7 +36,8 @@ RUN npm ci --prefix /app/publisher/yamnet --omit=dev --ignore-scripts --no-audit
     && rm -rf \
         /app/publisher/yamnet/node_modules/onnxruntime-node/bin/napi-v6/darwin \
         /app/publisher/yamnet/node_modules/onnxruntime-node/bin/napi-v6/win32 \
-    && if [ "${TARGETARCH}" = "arm64" ]; then \
+    && ARCH="$(uname -m)" \
+    && if [ "${ARCH}" = "aarch64" ] || [ "${ARCH}" = "arm64" ]; then \
         rm -rf /app/publisher/yamnet/node_modules/onnxruntime-node/bin/napi-v6/linux/x64; \
        else \
         rm -rf /app/publisher/yamnet/node_modules/onnxruntime-node/bin/napi-v6/linux/arm64; \
@@ -46,19 +46,24 @@ RUN npm ci --prefix /app/publisher/yamnet --omit=dev --ignore-scripts --no-audit
 
 COPY LICENSE NOTICE ./
 COPY LICENSES ./LICENSES/
+COPY lib ./lib/
 COPY server.mjs ad-cache.mjs ./
 COPY publisher/hls-publisher.mjs ./publisher/hls-publisher.mjs
 COPY publisher/yamnet/yamnet-gate.mjs ./publisher/yamnet/yamnet-gate.mjs
-COPY public/index.html public/favicon.svg ./public/
+COPY public/index.html public/styles.css public/app.js public/favicon.svg ./public/
 COPY docker-entrypoint.sh ./docker-entrypoint.sh
 
+# Keep /app code owned by root (read-only for runtime user `node`); only writable data dirs
+# are chowned to `node`. Runtime entrypoint also chowns mounted /data before dropping privileges.
 RUN sed -i 's/\r$//' /app/docker-entrypoint.sh \
-    && chmod +x /app/docker-entrypoint.sh \
+    && chmod 755 /app/docker-entrypoint.sh \
     && printf '%s\n' "${BUILD_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" > /app/.build-time \
-    && mkdir -p /app/public/media/live /app/public/data /data \
-    && chown -R node:node /app /data
+    && mkdir -p /app/public/data /data \
+    && chown -R node:node /app/public/data /data
 
-USER node
 EXPOSE 3456
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3456) + '/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]

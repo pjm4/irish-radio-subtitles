@@ -1,4 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Clois Gaeilge</string>
+    <string name="app_brand_title">Clois Gaeilge, Feic Gaeilge</string>
+    <string name="app_brand_subtitle">Hear Irish, See Irish</string>
+    <string name="station_name">RTÉ Raidió na Gaeltachta</string>
+    <string name="notif_channel_name">Live Radio Playback</string>
+    <string name="notif_channel_desc">Keeps live RTÉ Raidió na Gaeltachta audio playing smoothly in the background</string>
+    <string name="notif_subtitle_playing">Playing live · Subtitles active in app</string>
+    <string name="notif_subtitle_paused">Paused</string>
+    <string name="notif_action_play">Play</string>
+    <string name="notif_action_pause">Pause</string>
+    <string name="notif_action_stop">Stop</string>
+    <string name="action_listen_live">Listen Live</string>
+    <string name="action_close">Close</string>
+    <string name="settings_title">Settings</string>
+    <string name="licenses_title">Licenses &amp; Privacy</string>
 </resources>

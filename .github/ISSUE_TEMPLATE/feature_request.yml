@@ -1,0 +1,36 @@
+name: Feature Request
+description: Suggest an improvement or new capability for Clois Gaeilge.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Area
+      options:
+        - Android App
+        - Subtitle Quality / Sync Pipeline
+        - Irish Learning Tools / Word Inspector
+        - Self-Hosting / Deployment / Cost Control
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: What listener, learner, or operator problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior or UX you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Optional trade-offs, cost implications, or simpler workarounds.

@@ -15,23 +15,43 @@ THIRD-PARTY COMPONENTS & LICENSES
      Copyright 2020 The Newsreader Project Authors
      https://github.com/productiontype/Newsreader
    - Red Hat Display
-     Copyright 2019 The Red Hat Display Project Authors
+     Copyright 2024 The Red Hat Project Authors
      https://github.com/RedHatOfficial/RedHatFont
+     ("Red Hat" is a registered trademark of Red Hat, Inc.)
    - Reddit Mono
-     Copyright 2023 The Reddit Font Project Authors
+     Copyright (c) 2020-2023, Reddit, Inc.
      https://github.com/reddit/redditsans
+     ("Reddit" is a trademark of Reddit, Inc.)
 
 2. Rust Audio Decoder (Optional YAMNet Gate / Docker Image)
-   - Symphonia (`symphonia` crate, compiled into `clois-aac-dec`)
+   Full MPL-2.0 text: LICENSES/MPL-2.0.txt
+   - Symphonia (`symphonia`, `symphonia-codec-aac`, `symphonia-core`,
+     `symphonia-metadata` 0.5.5, compiled into `clois-aac-dec`)
      Licensed under the Mozilla Public License, Version 2.0 (MPL-2.0)
      Source code: https://github.com/pdeljanov/Symphonia
-     Under MPL-2.0, source for the Symphonia crate is publicly available at
+     Under MPL-2.0, source for the Symphonia crates is publicly available at
      the upstream repository above and the wrapper source resides in
      `publisher/yamnet/aac-dec/`.
+   - Statically linked Rust crate dependencies (from `Cargo.lock`):
+     - `encoding_rs` — (Apache-2.0 OR MIT) AND BSD-3-Clause
+     - `bytemuck` — Zlib OR Apache-2.0 OR MIT
+     - `arrayvec`, `bitflags`, `cfg-if`, `core_detect`, `lazy_static`, `log`,
+       `multiversion_no_op`, `num-complex`, `num-integer`, `num-traits`,
+       `primal-check`, `rustfft`, `scopeguard`, `simdutf8`, `strength_reduce`,
+       `transpose` — MIT OR Apache-2.0
 
 3. Local Audio Classifier (Optional YAMNet Gate / Docker Image)
-   - onnxruntime-node (Microsoft Corporation) — MIT License
+   - onnxruntime-node & onnxruntime-common (Microsoft Corporation) — MIT License
      https://github.com/microsoft/onnxruntime
+   - Transitive runtime npm dependencies bundled in the Docker image
+     (`publisher/yamnet/package-lock.json`):
+     - `global-agent` — BSD-3-Clause
+     - `semver` — ISC
+     - `type-fest` — MIT OR CC0-1.0
+     - `adm-zip`, `define-data-property`, `define-properties`,
+       `es-define-property`, `es-errors`, `escape-string-regexp`,
+       `globalthis`, `gopd`, `has-property-descriptors`, `matcher`,
+       `object-keys`, `serialize-error` — MIT License
    - YAMNet Audio Event Classification Model & Class Map (Google / AudioSet)
      Licensed under the Apache License, Version 2.0
      https://github.com/tensorflow/models/tree/master/research/audioset/yamnet
@@ -39,21 +59,35 @@ THIRD-PARTY COMPONENTS & LICENSES
 4. Android Libraries
    - AndroidX (Core, Lifecycle, Activity, Compose, Material3) — Apache License 2.0
    - AndroidX Media3 (ExoPlayer, HLS, Common) — Apache License 2.0
-   - Kotlin Standard Library & kotlinx.coroutines — Apache License 2.0
+   - Google Guava / ListenableFuture (transitive via Media3) — Apache License 2.0
+   - Kotlin Standard Library, kotlinx.coroutines, and JetBrains Annotations —
+     Apache License 2.0
 
 5. Original Artwork Assets (`android/app/src/main/res/drawable-nodpi/`)
    The custom emblem, knotwork banner, and harp illustrations in
    `android/app/src/main/res/drawable-nodpi/` were created specifically for
    Clois Gaeilge and are provided under the project's Apache License 2.0.
 
-6. Third-Party Broadcast Content & External Services
+6. Third-Party Broadcast Content, External Services & Non-Affiliation
    The Apache License 2.0 applies ONLY to the source code and original assets
    of this repository. It does NOT grant rights to third-party broadcast audio,
-   runtime-generated transcripts, or external APIs:
-   - RTÉ Raidió na Gaeltachta live broadcasts belong to Raidió Teilifís
-     Éireann (RTÉ). Clois Gaeilge is not affiliated with or endorsed by RTÉ.
-   - Irish automatic speech recognition is powered by ABAIR (abair.ie),
-     Phonetics and Speech Laboratory, Trinity College Dublin.
-   - Dictionary links open Teanglann.ie and Foclóir.ie (Foras na Gaeilge).
-   - The optional web interface loads Newsreader, Plus Jakarta Sans, and
-     JetBrains Mono from Google Fonts at runtime.
+   runtime-generated transcripts, trademarks, or external APIs:
+   - Raidió Teilifís Éireann (RTÉ) / RTÉ Raidió na Gaeltachta: Live broadcasts
+     belong to RTÉ. Clois Gaeilge is an independent open-source project and is
+     not affiliated with, endorsed by, or sponsored by RTÉ. In Android Direct
+     HLS mode, audio streams directly from RTÉ to volatile device RAM with zero
+     audio upload or redistribution. The optional local Web Live DVR mode
+     (`/api/live/stream.mp3`, disabled by default in production via
+     `ENABLE_LIVE_DVR=false`) proxies RTÉ MP3 audio and is intended solely for
+     personal/development use unless authorized by RTÉ.
+   - ABAIR / Trinity College Dublin: Irish automatic speech recognition is
+     powered by ABAIR (abair.ie), Phonetics and Speech Laboratory, Trinity
+     College Dublin. Clois Gaeilge is not officially affiliated with or
+     endorsed by ABAIR or Trinity College Dublin.
+   - Foras na Gaeilge: Dictionary buttons open Teanglann.ie and Foclóir.ie in
+     the user's browser. Clois Gaeilge is not affiliated with or endorsed by
+     Foras na Gaeilge.
+   - Google LLC: Translation, contextual word definitions, and fallback music
+     gating use the Google Gemini API; the optional web interface loads
+     Newsreader, Plus Jakarta Sans, and JetBrains Mono from Google Fonts.
+     Clois Gaeilge is not affiliated with or endorsed by Google.

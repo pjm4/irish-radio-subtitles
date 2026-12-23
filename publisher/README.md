@@ -1,6 +1,6 @@
 # HLS-to-R2 Subtitle Publisher (Raspberry Pi / Linux / Windows)
 
-Reads RTÉ Raidió na Gaeltachta's official HLS stream (`https://www.rte.ie/manifests/rnag.m3u8`), skips pre-roll ads (`cue_type=ad`) and music/silence, transcribes spoken Irish via ABAIR v4, translates via Gemini, and publishes **text-only** UTC-stamped `subtitles.json` to Cloudflare R2 (and locally for LAN testing).
+Reads RTÉ Raidió na Gaeltachta's official HLS stream (`https://www.rte.ie/manifests/rnag.m3u8`), skips active pre-roll ads (`cue_type=ad`, optionally caching complete unseen Irish ads server-side via loopback `/api/ads/submit`) and music/silence, transcribes spoken Irish via ABAIR v4, translates via Gemini, and publishes **text-only** UTC-stamped `subtitles.json` to Cloudflare R2 (and locally for LAN testing).
 
 Zero npm dependencies by default (`YAMNET_MODE=off`). Optional local YAMNet ONNX audio gating (`publisher/yamnet/`, `YAMNET_MODE=hybrid`) decodes ADTS segments via pure-Rust Symphonia (`clois-aac-dec`) and classifies music/silence locally to cut Gemini gate calls by ~90–95% while emitting 50 ms PCM envelopes (`env`) for cross-encoder Android sync fallback. Never stores or redistributes audio.
 
@@ -29,8 +29,10 @@ In `android/local.properties` (debug builds), set:
    R2_BUCKET=clois-gaeilge
    R2_OBJECT_KEY=live/subtitles.json
    HLS_PAIR_SEGMENTS=1
-   # Optional: Cloudflare Worker presence URL so Pi sleeps when 0 listeners are active
-   # PRESENCE_URL=https://presence.yourdomain.com/status
+   # REQUIRED when R2 is enabled: point to your Cloudflare Worker presence status URL
+   # (see cloudflare-worker/wrangler.toml.example), OR set PRESENCE_URL=none to explicitly
+   # opt in to 24/7 always-on publishing (publisher refuses to start otherwise).
+   PRESENCE_URL=https://presence.yourdomain.com/status
    ```
 2. Run:
    ```bash

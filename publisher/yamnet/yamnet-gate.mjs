@@ -12,6 +12,8 @@ const DEFAULT_CLASS_MAP_PATH = path.join(__dirname, "models", "yamnet_class_map.
 const YAMNET_SAMPLE_RATE = 16000;
 const YAMNET_HOP_SEC = 0.48;
 const YAMNET_WINDOW_SEC = 0.96;
+const MAX_DECODER_STDOUT_BYTES = 4 * 1024 * 1024; // ~60s of 16 kHz mono f32
+const MAX_DECODER_STDERR_BYTES = 32 * 1024;
 
 // Google AudioSet / YAMNet 521-class indices
 const SPEECH_INDICES = [0, 1, 2, 3, 5]; // Speech, Child speech, Conversation, Narration, Speech synthesizer
@@ -126,34 +128,58 @@ function findSymphoniaBinary() {
   return "";
 }
 
-function decodeAacWithSymphonia(binPath, aacBuf) {
+function decodeAacWithSymphonia(binPath, aacBuf, signal = null) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("clois-aac-dec aborted"));
+      return;
+    }
     const proc = spawn(binPath, [], { stdio: ["pipe", "pipe", "pipe"] });
     const outChunks = [];
     const errChunks = [];
+    let outBytes = 0;
+    let errBytes = 0;
     let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      proc.kill("SIGKILL");
-      reject(new Error("clois-aac-dec timed out"));
-    }, 10000);
-
-    proc.stdout.on("data", (chunk) => outChunks.push(chunk));
-    proc.stderr.on("data", (chunk) => errChunks.push(chunk));
-    proc.on("error", (err) => {
-      if (settled) return;
-      settled = true;
+    const cleanup = () => {
       clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+    };
+    const fail = (err, kill = false) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (kill) {
+        try { proc.kill("SIGKILL"); } catch {}
+      }
       reject(err);
+    };
+    const onAbort = () => fail(new Error("clois-aac-dec aborted"), true);
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => fail(new Error("clois-aac-dec timed out"), true), 10000);
+
+    proc.stdout.on("data", (chunk) => {
+      if (settled) return;
+      outBytes += chunk.length;
+      if (outBytes > MAX_DECODER_STDOUT_BYTES) {
+        fail(new Error(`clois-aac-dec output exceeded ${MAX_DECODER_STDOUT_BYTES} bytes`), true);
+        return;
+      }
+      outChunks.push(chunk);
     });
+    proc.stderr.on("data", (chunk) => {
+      if (settled || errBytes >= MAX_DECODER_STDERR_BYTES) return;
+      const keep = Math.min(chunk.length, MAX_DECODER_STDERR_BYTES - errBytes);
+      errChunks.push(keep === chunk.length ? chunk : chunk.subarray(0, keep));
+      errBytes += keep;
+    });
+    proc.on("error", (err) => fail(err));
     proc.on("close", (code) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      const raw = Buffer.concat(outChunks);
+      cleanup();
+      const raw = Buffer.concat(outChunks, outBytes);
       if (code !== 0 || raw.length < 8) {
-        const stderr = Buffer.concat(errChunks).toString("utf8").trim().slice(0, 200);
+        const stderr = Buffer.concat(errChunks, errBytes).toString("utf8").trim().slice(0, 200);
         reject(new Error(`clois-aac-dec exited with code ${code}: ${stderr}`));
         return;
       }
@@ -178,8 +204,12 @@ function hasFfmpegBinary() {
   return !res.error && res.status === 0;
 }
 
-function decodeAacWithFfmpeg(aacBuf) {
+function decodeAacWithFfmpeg(aacBuf, signal = null) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("ffmpeg decode aborted"));
+      return;
+    }
     const proc = spawn(
       "ffmpeg",
       ["-hide_banner", "-loglevel", "error", "-f", "aac", "-i", "pipe:0", "-f", "f32le", "-ar", String(YAMNET_SAMPLE_RATE), "-ac", "1", "pipe:1"],
@@ -187,29 +217,49 @@ function decodeAacWithFfmpeg(aacBuf) {
     );
     const outChunks = [];
     const errChunks = [];
+    let outBytes = 0;
+    let errBytes = 0;
     let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      proc.kill("SIGKILL");
-      reject(new Error("ffmpeg decode timed out"));
-    }, 10000);
-
-    proc.stdout.on("data", (chunk) => outChunks.push(chunk));
-    proc.stderr.on("data", (chunk) => errChunks.push(chunk));
-    proc.on("error", (err) => {
-      if (settled) return;
-      settled = true;
+    const cleanup = () => {
       clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+    };
+    const fail = (err, kill = false) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (kill) {
+        try { proc.kill("SIGKILL"); } catch {}
+      }
       reject(err);
+    };
+    const onAbort = () => fail(new Error("ffmpeg decode aborted"), true);
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => fail(new Error("ffmpeg decode timed out"), true), 10000);
+
+    proc.stdout.on("data", (chunk) => {
+      if (settled) return;
+      outBytes += chunk.length;
+      if (outBytes > MAX_DECODER_STDOUT_BYTES) {
+        fail(new Error(`ffmpeg output exceeded ${MAX_DECODER_STDOUT_BYTES} bytes`), true);
+        return;
+      }
+      outChunks.push(chunk);
     });
+    proc.stderr.on("data", (chunk) => {
+      if (settled || errBytes >= MAX_DECODER_STDERR_BYTES) return;
+      const keep = Math.min(chunk.length, MAX_DECODER_STDERR_BYTES - errBytes);
+      errChunks.push(keep === chunk.length ? chunk : chunk.subarray(0, keep));
+      errBytes += keep;
+    });
+    proc.on("error", (err) => fail(err));
     proc.on("close", (code) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      const raw = Buffer.concat(outChunks);
+      cleanup();
+      const raw = Buffer.concat(outChunks, outBytes);
       if (code !== 0 || raw.length < 4) {
-        const stderr = Buffer.concat(errChunks).toString("utf8").trim().slice(0, 200);
+        const stderr = Buffer.concat(errChunks, errBytes).toString("utf8").trim().slice(0, 200);
         reject(new Error(`ffmpeg exited with code ${code}: ${stderr}`));
         return;
       }
@@ -240,10 +290,10 @@ export async function initYamnet({
 
     if (symphoniaBin) {
       decoderKind = "symphonia";
-      decodeToMono16k = (aacBuf) => decodeAacWithSymphonia(symphoniaBin, aacBuf);
+      decodeToMono16k = (aacBuf, signal = null) => decodeAacWithSymphonia(symphoniaBin, aacBuf, signal);
     } else if (pref === "ffmpeg" || (pref === "auto" && hasFfmpegBinary())) {
       decoderKind = "ffmpeg";
-      decodeToMono16k = decodeAacWithFfmpeg;
+      decodeToMono16k = (aacBuf, signal = null) => decodeAacWithFfmpeg(aacBuf, signal);
     } else {
       throw new Error(
         "No AAC decoder found. Build clois-aac-dec (cargo build --release --manifest-path publisher/yamnet/aac-dec/Cargo.toml) or install ffmpeg."
@@ -257,7 +307,7 @@ export async function initYamnet({
       graphOptimizationLevel: "all",
       intraOpNumThreads: 1,
       interOpNumThreads: 1,
-      enableCpuMemArena: true,
+      enableCpuMemArena: false,
       enableMemPattern: false,
     });
     const inputName = session.inputNames[0] || "waveform";
@@ -283,9 +333,16 @@ export async function closeYamnet() {
   } catch {}
 }
 
-export function scoreYamnetFrames(scoresData, numFrames, classNames, rmsDb, durationSec) {
+export function scoreYamnetFrames(
+  scoresData,
+  numFrames,
+  classNames,
+  rmsDb,
+  durationSec,
+  { includeTopClasses = true } = {}
+) {
   const numClasses = 521;
-  const meanByClass = new Float64Array(numClasses);
+  const meanByClass = includeTopClasses ? new Float64Array(numClasses) : null;
 
   let sumSpeech = 0;
   let maxSpeech = 0;
@@ -322,8 +379,10 @@ export function scoreYamnetFrames(scoresData, numFrames, classNames, rmsDb, dura
       lastSpeechFrame = f;
     }
 
-    for (let c = 0; c < numClasses; c++) {
-      meanByClass[c] += scoresData[off + c];
+    if (meanByClass) {
+      for (let c = 0; c < numClasses; c++) {
+        meanByClass[c] += scoresData[off + c];
+      }
     }
   }
 
@@ -335,12 +394,14 @@ export function scoreYamnetFrames(scoresData, numFrames, classNames, rmsDb, dura
 
   // Top 3 classes across clip for shadow-mode debugging
   const top = [];
-  for (let c = 0; c < numClasses; c++) {
-    const avg = meanByClass[c] / denom;
-    if (top.length < 3 || avg > top[top.length - 1].score) {
-      top.push({ index: c, name: classNames[c] || `#${c}`, score: round3(avg) });
-      top.sort((a, b) => b.score - a.score);
-      if (top.length > 3) top.pop();
+  if (meanByClass) {
+    for (let c = 0; c < numClasses; c++) {
+      const avg = meanByClass[c] / denom;
+      if (top.length < 3 || avg > top[top.length - 1].score) {
+        top.push({ index: c, name: classNames[c] || `#${c}`, score: round3(avg) });
+        top.sort((a, b) => b.score - a.score);
+        if (top.length > 3) top.pop();
+      }
     }
   }
 
@@ -420,10 +481,14 @@ export function scoreYamnetFrames(scoresData, numFrames, classNames, rmsDb, dura
   };
 }
 
-export async function classifyAacWithYamnet(aacBuf, durationSec = 10) {
+export async function classifyAacWithYamnet(
+  aacBuf,
+  durationSec = 10,
+  { includeTopClasses = true, signal = null } = {}
+) {
   const st = await initYamnet();
   const t0 = performance.now();
-  const { pcm16k, sampleRate, channels } = await st.decodeToMono16k(aacBuf);
+  const { pcm16k, sampleRate, channels } = await st.decodeToMono16k(aacBuf, signal);
   const decodeMs = Math.round(performance.now() - t0);
 
   if (pcm16k.length < YAMNET_SAMPLE_RATE * 0.5) {
@@ -450,27 +515,37 @@ export async function classifyAacWithYamnet(aacBuf, durationSec = 10) {
 
   // Serialize ONNX inference so concurrent publisher batches never multiply native RAM arenas
   const inferPromise = inferChain.then(async () => {
+    if (signal?.aborted) {
+      throw new Error("YAMNet inference aborted");
+    }
     const tInfer = performance.now();
-    const inputTensor = new st.ort.Tensor("float32", pcm16k, [pcm16k.length]);
-    const outputs = await st.session.run({ [st.inputName]: inputTensor }, [st.outputName]);
-    const scoresTensor = outputs[st.outputName];
-    const numFrames = scoresTensor.dims[0] || 0;
-    const scoresData = scoresTensor.data;
-    const result = scoreYamnetFrames(scoresData, numFrames, st.classNames, rmsDb, actualDurSec);
-    if (typeof scoresTensor.dispose === "function") scoresTensor.dispose();
-    if (typeof inputTensor.dispose === "function") inputTensor.dispose();
-    const inferMs = Math.round(performance.now() - tInfer);
-    return {
-      ...result,
-      env,
-      decoder: st.decoderKind,
-      decodeMs,
-      inferMs,
-      totalMs: decodeMs + inferMs,
-      sampleRate,
-      channels,
-      rssMb: round1(process.memoryUsage().rss / 1048576),
-    };
+    let inputTensor = null;
+    let scoresTensor = null;
+    try {
+      inputTensor = new st.ort.Tensor("float32", pcm16k, [pcm16k.length]);
+      const outputs = await st.session.run({ [st.inputName]: inputTensor }, [st.outputName]);
+      scoresTensor = outputs[st.outputName];
+      const numFrames = scoresTensor.dims[0] || 0;
+      const scoresData = scoresTensor.data;
+      const result = scoreYamnetFrames(scoresData, numFrames, st.classNames, rmsDb, actualDurSec, {
+        includeTopClasses,
+      });
+      const inferMs = Math.round(performance.now() - tInfer);
+      return {
+        ...result,
+        env,
+        decoder: st.decoderKind,
+        decodeMs,
+        inferMs,
+        totalMs: decodeMs + inferMs,
+        sampleRate,
+        channels,
+        rssMb: round1(process.memoryUsage().rss / 1048576),
+      };
+    } finally {
+      if (scoresTensor && typeof scoresTensor.dispose === "function") scoresTensor.dispose();
+      if (inputTensor && typeof inputTensor.dispose === "function") inputTensor.dispose();
+    }
   });
   inferChain = inferPromise.catch(() => {});
   return inferPromise;

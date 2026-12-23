@@ -19,6 +19,10 @@ CLOIS_SUBTITLES_URL=http://10.0.2.2:3456/data/live_hls_subtitles.json
 # only needed when using Cloudflare R2 with a separate presence worker).
 # CLOIS_PRESENCE_URL=https://presence.yourdomain.com/ping
 
+# Optional: backend API origin for Word Inspector, ABAIR quota, and ad-cache lookups when the
+# subtitle feed is served from a custom path or CDN (e.g. https://api.yourdomain.com).
+# CLOIS_API_BASE_URL=https://api.yourdomain.com
+
 # Optional (debug builds only by default): shared secret matching server APP_SECRET (X-App-Secret).
 # Release builds automatically strip this to "" unless CLOIS_ALLOW_RELEASE_SECRETS=true is set.
 # CLOIS_APP_SECRET=

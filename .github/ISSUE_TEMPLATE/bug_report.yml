@@ -1,0 +1,49 @@
+name: Bug Report
+description: Report a bug in the Android app, subtitle publisher, backend server, or web UI.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For security vulnerabilities, please use GitHub's Private Vulnerability Reporting instead of opening a public issue.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Android App
+        - HLS Subtitle Publisher (publisher/hls-publisher.mjs)
+        - Backend Server (server.mjs / ad-cache.mjs)
+        - Local YAMNet / Rust AAC Decoder (publisher/yamnet/)
+        - Web UI (public/index.html)
+        - Docker / Fly.io / Cloudflare Worker
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Device model & Android version, Node.js version, deployment setup (local / Fly.io / R2), and app build version.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      description: Paste any sanitized logs (please remove API keys, secrets, and personal IP addresses).
+      render: text

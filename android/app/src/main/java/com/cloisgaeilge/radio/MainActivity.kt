@@ -16,6 +16,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
+import com.cloisgaeilge.radio.player.RadioPlaybackBridge
 import com.cloisgaeilge.radio.ui.MainScreen
 import com.cloisgaeilge.radio.ui.RadioViewModel
 import com.cloisgaeilge.radio.ui.theme.AppThemeMode
@@ -27,7 +28,11 @@ class MainActivity : ComponentActivity() {
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { /* Foreground media playback stays active regardless of notification visibility */ }
+    ) { granted ->
+        if (granted) {
+            RadioPlaybackBridge.refreshNotificationIfActive()
+        }
+    }
 
     private fun requestNotificationPermissionIfNeeded() {
         if (hasPromptedNotificationPermission) return

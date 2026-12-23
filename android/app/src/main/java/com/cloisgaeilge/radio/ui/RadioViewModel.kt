@@ -8,6 +8,7 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.cloisgaeilge.radio.BuildConfig
+import com.cloisgaeilge.radio.CloisApplication
 import com.cloisgaeilge.radio.data.AbairQuota
 import com.cloisgaeilge.radio.data.AdSubtitleCue
 import com.cloisgaeilge.radio.data.AdSubtitleEntry
@@ -100,9 +101,10 @@ data class RadioUiState(
 
 class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val cloisApp = application as? CloisApplication
     private val prefs = application.getSharedPreferences("clois_gaeilge_prefs", Context.MODE_PRIVATE)
-    private val repository = SubtitleRepository()
-    private val hlsPlayer = RnagHlsPlayer(application)
+    private val repository = cloisApp?.subtitleRepository ?: SubtitleRepository()
+    private val hlsPlayer = cloisApp?.hlsPlayer ?: RnagHlsPlayer(application)
     val audioLevelSource: AudioLevelSource = hlsPlayer.audioLevelSource
     private val clientId = UUID.randomUUID().toString()
     private val presenceSeq = AtomicLong(0L)
@@ -126,7 +128,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     private val adLookupStateByCue = mutableMapOf<String, String>()
     private val adCandidatesByCue = mutableMapOf<String, List<AdSubtitleEntry>>()
     private val matchedAdsByCue = mutableMapOf<String, MatchedAdSubtitles>()
-    private val adSubmitStateByCue = mutableMapOf<String, String>()
     private val adRetryAfterElapsedMsByCue = mutableMapOf<String, Long>()
     private val adJobsByCue = mutableMapOf<String, Job>()
     private val adHighWaterMsByCue = mutableMapOf<String, Long>()
@@ -156,6 +157,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     private var quotaJob: Job? = null
     private var audioFocusPauseGraceJob: Job? = null
     private var backgroundSubtitleGraceJob: Job? = null
+    private var pausedServiceTimeoutJob: Job? = null
+    private var pausedServiceExpired: Boolean = false
     private var wordLookupJob: Job? = null
     private var coldStartGraceUntilElapsedMs: Long = 0L
     private var lastQuotaRefreshElapsedMs: Long = 0L
@@ -185,6 +188,20 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         RadioPlaybackBridge.onStop = {
             stopLivePlayback()
         }
+        // If background playback survived Activity recreation via CloisApplication, reattach UI state.
+        val initialSnap = hlsPlayer.state.value
+        if (hlsPlayer.isPlayRequested() || initialSnap.hasBufferedAudio) {
+            _uiState.update {
+                it.copy(
+                    isSessionActive = true,
+                    hasEnteredBroadcast = true,
+                    player = initialSnap,
+                )
+            }
+            if (hlsPlayer.isPlayRequested()) {
+                syncClockTicker()
+            }
+        }
         viewModelScope.launch {
             hlsPlayer.state.collect { snap ->
                 syncSubtitleSession(snap)
@@ -195,78 +212,85 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                     snap.bufferedDurationMs != prevBufferedDurMs &&
                     calFeed.isNotEmpty()
                 ) {
-                    hlsPlayer.calibrateTimings(calFeed)
+                    hlsPlayer.calibrateTimingsAsync(calFeed)
                     hlsPlayer.state.value
                 } else {
                     snap
                 }
 
-                val bufferResetPre = effectiveSnap.bufferGeneration != lastBufferGeneration
-                if (bufferResetPre) {
+                val bufferReset = effectiveSnap.bufferGeneration != lastBufferGeneration
+                if (bufferReset) {
+                    lastBufferGeneration = effectiveSnap.bufferGeneration
+                    hasAlignedInitialLiveSubtitle = false
+                    lastLiveAutoAlignElapsedMs = 0L
+                    lastAlignedLatestEndUtcMs = 0L
+                    maxReachedPlaybackUtcMs = 0L
+                    lastAppliedCalibrationOffsetMs = null
                     resetPreRollAdState()
                 }
                 processBufferedPreRollAds(effectiveSnap)
 
-                _uiState.update { cur ->
-                    val effectiveUtc = if (effectiveSnap.playbackUtcMs > 0L) effectiveSnap.playbackUtcMs + cur.syncOffsetMs else 0L
-                    val bufferReset = effectiveSnap.bufferGeneration != lastBufferGeneration
-                    if (bufferReset) {
-                        lastBufferGeneration = effectiveSnap.bufferGeneration
-                        hasAlignedInitialLiveSubtitle = false
-                        lastLiveAutoAlignElapsedMs = 0L
-                        lastAlignedLatestEndUtcMs = 0L
-                        maxReachedPlaybackUtcMs = 0L
-                        lastAppliedCalibrationOffsetMs = null
+                val cur = _uiState.value
+                val effectiveUtc = if (effectiveSnap.playbackUtcMs > 0L) effectiveSnap.playbackUtcMs + cur.syncOffsetMs else 0L
+                updateMaxReachedPlaybackUtcMs(effectiveUtc, effectiveSnap.calibration.offsetMs)
+                val bufStart = effectiveSnap.bufferStartUtcMs
+                val rollingCutoff = computeRollingCutoffUtcMs(effectiveSnap, effectiveUtc)
+                val revealCeiling = computeRevealCeilingUtcMs(effectiveUtc)
+                val musicHandoffUtc = computeMusicHandoffUtcMs(cur.segments, effectiveUtc)
+                val existingStartKeys = if (lastRawFeedSegments.isNotEmpty()) {
+                    cur.segments.mapTo(HashSet(cur.segments.size)) { it.startUtcMs }
+                } else {
+                    emptySet()
+                }
+                val hasNewlyRevealable = bufStart > 0L && lastRawFeedSegments.any { seg ->
+                    seg.startUtcMs !in existingStartKeys &&
+                        isSegmentWithinVisibleAudio(
+                            seg,
+                            bufStart,
+                            rollingCutoff,
+                            effectiveUtc,
+                            revealCeiling,
+                            musicHandoffUtc,
+                        )
+                }
+                val baseSegments = when {
+                    bufferReset -> emptyList()
+                    bufStart > 0L &&
+                        (hasNewlyRevealable || cur.player.bufferStartUtcMs == 0L || bufStart < cur.player.bufferStartUtcMs - 1_500L) &&
+                        lastRawFeedSegments.isNotEmpty() -> {
+                        // Promote newly-reached or newly-calibrated segments immediately on the 80ms clock tick.
+                        applyIdiomNotesList(
+                            mergeSegments(
+                                cur.segments,
+                                lastRawFeedSegments.filter {
+                                    isSegmentWithinVisibleAudio(
+                                        it,
+                                        bufStart,
+                                        rollingCutoff,
+                                        effectiveUtc,
+                                        revealCeiling,
+                                        musicHandoffUtc,
+                                    )
+                                },
+                            ),
+                        )
                     }
-                    updateMaxReachedPlaybackUtcMs(effectiveUtc, effectiveSnap.calibration.offsetMs)
-                    val bufStart = effectiveSnap.bufferStartUtcMs
-                    val rollingCutoff = computeRollingCutoffUtcMs(effectiveSnap, effectiveUtc)
-                    val revealCeiling = computeRevealCeilingUtcMs(effectiveUtc)
-                    val musicHandoffUtc = computeMusicHandoffUtcMs(cur.segments, effectiveUtc)
-                    val existingStartKeys = if (lastRawFeedSegments.isNotEmpty()) {
-                        cur.segments.mapTo(HashSet(cur.segments.size)) { it.startUtcMs }
-                    } else {
-                        emptySet()
-                    }
-                    val hasNewlyRevealable = bufStart > 0L && lastRawFeedSegments.any { seg ->
-                        seg.startUtcMs !in existingStartKeys &&
+                    else -> cur.segments
+                }
+                val trimmedSegments = when {
+                    bufferReset -> emptyList()
+                    bufStart > 0L && baseSegments.any {
+                        !isSegmentWithinVisibleAudio(
+                            it,
+                            bufStart,
+                            rollingCutoff,
+                            effectiveUtc,
+                            revealCeiling,
+                            musicHandoffUtc,
+                        )
+                    } -> {
+                        baseSegments.filter {
                             isSegmentWithinVisibleAudio(
-                                seg,
-                                bufStart,
-                                rollingCutoff,
-                                effectiveUtc,
-                                revealCeiling,
-                                musicHandoffUtc,
-                            )
-                    }
-                    val baseSegments = when {
-                        bufferReset -> emptyList()
-                        bufStart > 0L &&
-                            (hasNewlyRevealable || cur.player.bufferStartUtcMs == 0L || bufStart < cur.player.bufferStartUtcMs - 1_500L) &&
-                            lastRawFeedSegments.isNotEmpty() -> {
-                            // Promote newly-reached or newly-calibrated segments immediately on the 80ms clock tick.
-                            applyIdiomNotesList(
-                                mergeSegments(
-                                    cur.segments,
-                                    lastRawFeedSegments.filter {
-                                        isSegmentWithinVisibleAudio(
-                                            it,
-                                            bufStart,
-                                            rollingCutoff,
-                                            effectiveUtc,
-                                            revealCeiling,
-                                            musicHandoffUtc,
-                                        )
-                                    },
-                                ),
-                            )
-                        }
-                        else -> cur.segments
-                    }
-                    val trimmedSegments = when {
-                        bufferReset -> emptyList()
-                        bufStart > 0L && baseSegments.any {
-                            !isSegmentWithinVisibleAudio(
                                 it,
                                 bufStart,
                                 rollingCutoff,
@@ -274,59 +298,48 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                                 revealCeiling,
                                 musicHandoffUtc,
                             )
-                        } -> {
-                            baseSegments.filter {
-                                isSegmentWithinVisibleAudio(
-                                    it,
-                                    bufStart,
-                                    rollingCutoff,
-                                    effectiveUtc,
-                                    revealCeiling,
-                                    musicHandoffUtc,
-                                )
-                            }
-                        }
-                        else -> baseSegments
-                    }
-                    val nextCards = if (
-                        trimmedSegments !== cur.segments ||
-                        effectiveSnap.discontinuityGaps != cur.player.discontinuityGaps
-                    ) {
-                        buildDisplayCards(trimmedSegments, effectiveSnap.discontinuityGaps)
-                    } else {
-                        cur.cards
-                    }
-                    val activeIdx = findActiveSegmentIndex(trimmedSegments, effectiveUtc)
-                    val activeKey = findActiveCardKey(nextCards, effectiveUtc)
-                    if (activeKey != null && !hasAlignedInitialLiveSubtitle) {
-                        val activeCard = nextCards.firstOrNull { it.key == activeKey }
-                        if (activeCard != null && (activeCard.isMusicGroup || effectiveUtc <= activeCard.startUtcMs + INITIAL_MID_CARD_ALIGN_THRESHOLD_MS)) {
-                            hasAlignedInitialLiveSubtitle = true
                         }
                     }
-                    val nextHasEnteredBroadcast = !bufferReset && (
-                        cur.hasEnteredBroadcast ||
-                            (!effectiveSnap.isAdPlaying && effectiveSnap.playbackUtcMs > 0L)
-                        )
-                    val adRender = computePreRollAdUiState(snap = effectiveSnap)
-                    cur.copy(
-                        isSessionActive = cur.isSessionActive ||
-                            effectiveSnap.isPlaying ||
-                            effectiveSnap.isBuffering ||
-                            effectiveSnap.hasBufferedAudio,
-                        hasEnteredBroadcast = nextHasEnteredBroadcast,
-                        player = effectiveSnap,
-                        segments = trimmedSegments,
-                        cards = nextCards,
-                        syncedUtcMs = effectiveUtc,
-                        activeSegmentIndex = activeIdx,
-                        activeCardKey = activeKey,
-                        adCards = adRender.cards,
-                        activeAdCardKey = adRender.activeCardKey,
-                        adPlaybackMs = adRender.playbackMs,
-                        isCachingPreRollAd = adRender.isCaching,
-                    )
+                    else -> baseSegments
                 }
+                val nextCards = if (
+                    trimmedSegments !== cur.segments ||
+                    effectiveSnap.discontinuityGaps != cur.player.discontinuityGaps
+                ) {
+                    buildDisplayCards(trimmedSegments, effectiveSnap.discontinuityGaps)
+                } else {
+                    cur.cards
+                }
+                val activeIdx = findActiveSegmentIndex(trimmedSegments, effectiveUtc)
+                val activeKey = findActiveCardKey(nextCards, effectiveUtc)
+                if (activeKey != null && !hasAlignedInitialLiveSubtitle) {
+                    val activeCard = nextCards.firstOrNull { it.key == activeKey }
+                    if (activeCard != null && (activeCard.isMusicGroup || effectiveUtc <= activeCard.startUtcMs + INITIAL_MID_CARD_ALIGN_THRESHOLD_MS)) {
+                        hasAlignedInitialLiveSubtitle = true
+                    }
+                }
+                val nextHasEnteredBroadcast = !bufferReset && (
+                    cur.hasEnteredBroadcast ||
+                        (!effectiveSnap.isAdPlaying && effectiveSnap.playbackUtcMs > 0L)
+                    )
+                val adRender = computePreRollAdUiState(snap = effectiveSnap)
+                _uiState.value = cur.copy(
+                    isSessionActive = cur.isSessionActive ||
+                        effectiveSnap.isPlaying ||
+                        effectiveSnap.isBuffering ||
+                        effectiveSnap.hasBufferedAudio,
+                    hasEnteredBroadcast = nextHasEnteredBroadcast,
+                    player = effectiveSnap,
+                    segments = trimmedSegments,
+                    cards = nextCards,
+                    syncedUtcMs = effectiveUtc,
+                    activeSegmentIndex = activeIdx,
+                    activeCardKey = activeKey,
+                    adCards = adRender.cards,
+                    activeAdCardKey = adRender.activeCardKey,
+                    adPlaybackMs = adRender.playbackMs,
+                    isCachingPreRollAd = adRender.isCaching,
+                )
                 val after = _uiState.value
                 syncClockTicker(after)
                 syncPlaybackNotification(after)
@@ -360,8 +373,31 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun syncPlaybackNotification(state: RadioUiState) {
         val p = state.player
-        val keepServiceAlive = p.isPlaying || p.isBuffering || p.isLiveStreamActive ||
-            (state.isSessionActive && p.hasBufferedAudio && !lastStopWasExplicit)
+        val activelyPlaying = p.isPlaying || p.isBuffering || p.isLiveStreamActive
+        if (activelyPlaying) {
+            pausedServiceTimeoutJob?.cancel()
+            pausedServiceTimeoutJob = null
+            pausedServiceExpired = false
+        } else if (state.isSessionActive && p.hasBufferedAudio && !lastStopWasExplicit && !pausedServiceExpired) {
+            // Stop the mediaPlayback foreground service after a bounded pause window (Play Store FGS compliance)
+            if (pausedServiceTimeoutJob?.isActive != true) {
+                pausedServiceTimeoutJob = viewModelScope.launch {
+                    delay(PAUSED_FGS_TIMEOUT_MS)
+                    pausedServiceTimeoutJob = null
+                    val latest = _uiState.value.player
+                    if (!latest.isPlaying && !latest.isBuffering && !latest.isLiveStreamActive) {
+                        pausedServiceExpired = true
+                        syncPlaybackNotification(_uiState.value)
+                    }
+                }
+            }
+        } else {
+            pausedServiceTimeoutJob?.cancel()
+            pausedServiceTimeoutJob = null
+        }
+
+        val keepServiceAlive = activelyPlaying ||
+            (state.isSessionActive && p.hasBufferedAudio && !lastStopWasExplicit && !pausedServiceExpired)
         val subtitle = when {
             p.isAdPlaying -> "Pre-roll ad · Live broadcast starting"
             p.isBuffering -> "Buffering live audio..."
@@ -380,11 +416,11 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun syncClockTicker(state: RadioUiState = _uiState.value) {
         val p = state.player
+        // Only run the 80ms clock ticker while actively playing/buffering/live in foreground so
+        // paused sessions do not trigger 12.5x/sec state updates and recompositions.
         val shouldTick = isAppInForeground && (
-            state.isSessionActive ||
-                p.isPlaying ||
+            p.isPlaying ||
                 p.isBuffering ||
-                p.hasBufferedAudio ||
                 p.isLiveStreamActive
             )
         if (shouldTick) {
@@ -399,14 +435,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun effectivePresenceUrl(state: RadioUiState = _uiState.value): String {
         if (state.presencePingUrl.isNotBlank()) return state.presencePingUrl
-        // Auto-derive local server presence endpoint when using local /data/live_hls_subtitles.json
-        if (state.feedUrl.contains("/data/live_hls_subtitles.json")) {
-            return runCatching {
-                val u = URL(state.feedUrl)
-                val portPart = if (u.port > 0) ":${u.port}" else ""
-                "${u.protocol}://${u.host}$portPart/api/hls/presence/ping"
-            }.getOrDefault("")
-        }
+        val fromApi = effectiveServerApiUrl("/api/hls/presence/ping", state)
+        if (fromApi.isNotBlank()) return fromApi
         return ""
     }
 
@@ -445,8 +475,22 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             if (!feedActive) {
                 backgroundSubtitleGraceJob?.cancel()
                 backgroundSubtitleGraceJob = null
-                audioFocusPauseGraceJob?.cancel()
-                audioFocusPauseGraceJob = null
+                // Even after subtitles paused in background, enforce a bounded grace window on
+                // audio-focus loss so RTÉ HLS downloads stop instead of draining battery forever.
+                if (snap.pausedByAudioFocusLoss && !lastStopWasExplicit && hlsPlayer.isActivelyIngesting()) {
+                    if (audioFocusPauseGraceJob?.isActive != true) {
+                        audioFocusPauseGraceJob = viewModelScope.launch {
+                            delay(AUDIO_FOCUS_PAUSE_GRACE_MS)
+                            audioFocusPauseGraceJob = null
+                            if (!hlsPlayer.isLiveStreamRequested()) {
+                                hlsPlayer.pauseBackgroundIngestion()
+                            }
+                        }
+                    }
+                } else {
+                    audioFocusPauseGraceJob?.cancel()
+                    audioFocusPauseGraceJob = null
+                }
                 return
             }
 
@@ -581,11 +625,15 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         syncClockTicker()
         syncPlaybackNotification(_uiState.value)
         syncSubtitleSession(hlsPlayer.state.value)
+        // Only auto-refresh quota when a listening session is active so opening the Idle screen
+        // does not unnecessarily wake a scale-to-zero Fly.io backend.
+        val sessionOrFeedActive = _uiState.value.isSessionActive || feedActive
         val now = SystemClock.elapsedRealtime()
         val quotaMissing = _uiState.value.abairQuota == null || !isQuotaFromTodayUtc(_uiState.value.abairQuota)
         val missingCooldownElapsed = lastQuotaRefreshElapsedMs == 0L ||
             (now - lastQuotaRefreshElapsedMs) >= QUOTA_RETRY_COOLDOWN_MS
         if (
+            sessionOrFeedActive &&
             _uiState.value.feedUrl.isNotBlank() &&
             !isAbairQuotaKnownExhaustedToday() &&
             quotaJob?.isActive != true &&
@@ -613,11 +661,10 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onAppResumed() {
-        val streamUrl = _uiState.value.streamUrl
-        if (hlsPlayer.resumeIfInterruptedByAudioFocus(streamUrl)) {
-            lastStopWasExplicit = false
-            _uiState.update { it.copy(isSessionActive = true) }
-        }
+        // Comply with Android audio focus guidelines: never auto-resume unsolicited playback after
+        // permanent AUDIO_FOCUS_LOSS when returning to the app (transient focus loss is already
+        // resumed automatically by Media3 ExoPlayer).
+        hlsPlayer.refreshClock()
     }
 
     fun toggleLivePlayback() {
@@ -651,6 +698,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         backgroundSubtitleGraceJob = null
         audioFocusPauseGraceJob?.cancel()
         audioFocusPauseGraceJob = null
+        pausedServiceTimeoutJob?.cancel()
+        pausedServiceTimeoutJob = null
+        pausedServiceExpired = false
         quotaJob?.cancel()
         quotaJob = null
         lastStopWasExplicit = true
@@ -985,16 +1035,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(animateWaveforms = enabled) }
     }
 
-    private fun effectiveAbairStatusUrl(state: RadioUiState = _uiState.value): String {
-        if (state.feedUrl.contains("/data/live_hls_subtitles.json")) {
-            return runCatching {
-                val u = URL(state.feedUrl)
-                val portPart = if (u.port > 0) ":${u.port}" else ""
-                "${u.protocol}://${u.host}$portPart/api/abair/status"
-            }.getOrDefault("")
-        }
-        return ""
-    }
+    private fun effectiveAbairStatusUrl(state: RadioUiState = _uiState.value): String =
+        effectiveServerApiUrl("/api/abair/status", state)
 
     private fun currentUtcDayKey(): String {
         return Instant.now().atOffset(ZoneOffset.UTC).toLocalDate().toString()
@@ -1092,8 +1134,19 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val statusUrl = effectiveAbairStatusUrl()
-        val feedUrl = _uiState.value.feedUrl
+        val feedUrl = _uiState.value.feedUrl.trim()
         val secret = _uiState.value.appSecret
+        if (statusUrl.isBlank() && feedUrl.isBlank()) {
+            if (!silent) {
+                _uiState.update {
+                    it.copy(
+                        abairQuotaLoading = false,
+                        abairQuotaError = "No HTTPS subtitle server configured for this build",
+                    )
+                }
+            }
+            return
+        }
         lastQuotaRefreshElapsedMs = SystemClock.elapsedRealtime()
         quotaJob?.cancel()
         quotaJob = viewModelScope.launch {
@@ -1101,9 +1154,37 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(abairQuotaLoading = true, abairQuotaError = null) }
             }
             if (statusUrl.isNotBlank()) {
-                val initial = repository.fetchAbairStatus(statusUrl, appSecret = secret)
-                if (initial.isSuccess) {
-                    val resp = initial.getOrThrow()
+                val wakeHintJob = if (!silent) {
+                    launch {
+                        delay(COLD_WAKE_HINT_DELAY_MS)
+                        _uiState.update { cur ->
+                            if (cur.abairQuotaLoading) {
+                                cur.copy(abairQuotaError = "Waking subtitle server...")
+                            } else {
+                                cur
+                            }
+                        }
+                    }
+                } else {
+                    null
+                }
+                var attemptRes = repository.fetchAbairStatus(statusUrl, appSecret = secret)
+                val firstErr = attemptRes.exceptionOrNull()
+                val retryableColdStart = firstErr != null &&
+                    firstErr !is AppSecretUnauthorizedException &&
+                    (firstErr is java.io.IOException ||
+                        firstErr.message?.contains("502") == true ||
+                        firstErr.message?.contains("503") == true)
+                if (!silent && retryableColdStart) {
+                    _uiState.update { cur ->
+                        cur.copy(abairQuotaError = "Waking subtitle server...")
+                    }
+                    delay(2_500L)
+                    attemptRes = repository.fetchAbairStatus(statusUrl, appSecret = secret)
+                }
+                wakeHintJob?.cancel()
+                if (attemptRes.isSuccess) {
+                    val resp = attemptRes.getOrThrow()
                     saveCachedAbairQuota(resp.quota)
                     _uiState.update { cur ->
                         cur.copy(
@@ -1119,7 +1200,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                val err = initial.exceptionOrNull()
+                val err = attemptRes.exceptionOrNull()
                 if (!silent) {
                     _uiState.update { cur ->
                         cur.copy(
@@ -1175,6 +1256,10 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun effectiveServerApiUrl(path: String, state: RadioUiState = _uiState.value): String {
+        val explicitBase = BuildConfig.DEFAULT_API_BASE_URL.trim().trimEnd('/')
+        if (explicitBase.isNotEmpty()) {
+            return "$explicitBase$path"
+        }
         if (state.feedUrl.contains("/data/live_hls_subtitles.json")) {
             return runCatching {
                 val u = URL(state.feedUrl)
@@ -1201,7 +1286,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         adLookupStateByCue.clear()
         adCandidatesByCue.clear()
         matchedAdsByCue.clear()
-        adSubmitStateByCue.clear()
         adRetryAfterElapsedMsByCue.clear()
         adHighWaterMsByCue.clear()
         adFirstSeenMsByCue.clear()
@@ -1212,10 +1296,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             return PreRollAdUiRender()
         }
         val cueId = snap.activeAdCueId
-        val isCaching = adSubmitStateByCue[cueId] == "submitting"
         val matched = matchedAdsByCue[cueId]
         if (matched == null || !matched.entry.isIrish) {
-            return PreRollAdUiRender(isCaching = isCaching)
+            return PreRollAdUiRender(isCaching = false)
         }
         val adPlaybackMs = if (snap.activeAdMediaPosMs >= 0L) {
             (snap.activeAdMediaPosMs - matched.adOriginMediaMs).coerceAtLeast(0L)
@@ -1341,43 +1424,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 continue
             }
-
-            // On a confirmed cache miss once the full ad from 0ms..TLEN is buffered, upload once
-            // so the backend transcribes and caches it centrally for all future sessions.
-            if (
-                lookupState == "miss" &&
-                run.isComplete &&
-                adSubmitStateByCue[cueId] == null &&
-                !isAbairQuotaKnownExhaustedToday()
-            ) {
-                val submitUrl = effectiveServerApiUrl("/api/ads/submit")
-                if (submitUrl.isBlank()) continue
-                val rawAac = hlsPlayer.exportAdAudioBytes(cueId) ?: continue
-                adSubmitStateByCue[cueId] = "submitting"
-                adJobsByCue[cueId]?.cancel()
-                adJobsByCue[cueId] = viewModelScope.launch {
-                    val submitRes = repository.submitAdAudio(
-                        submitUrl = submitUrl,
-                        adId = run.adId,
-                        tlenMs = run.tlenMs,
-                        rawAacBytes = rawAac,
-                        appSecret = secret,
-                    )
-                    if (genAtLaunch != lastBufferGeneration) return@launch
-                    submitRes.onSuccess { entry ->
-                        adSubmitStateByCue[cueId] = "done"
-                        val matched = hlsPlayer.matchAdCandidates(cueId, listOf(entry))
-                        if (matched != null) {
-                            matchedAdsByCue[cueId] = matched
-                            adLookupStateByCue[cueId] = "hit"
-                        }
-                        hlsPlayer.refreshClock()
-                    }.onFailure {
-                        adSubmitStateByCue[cueId] = "failed"
-                        hlsPlayer.refreshClock()
-                    }
-                }
-            }
+            // Client stays strictly read-only on /api/ads/lookup (zero audio leaves the phone);
+            // the backend HLS publisher populates the shared pre-roll ad cache server-side.
         }
     }
 
@@ -1645,7 +1693,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     lastRawFeedSegments = feed.segments
-                    hlsPlayer.calibrateTimings(feed.segments)
+                    hlsPlayer.calibrateTimingsAsync(feed.segments)
                     val prevLatestPlayableEndUtcMs = _uiState.value.cards
                         .lastOrNull { !it.isMissedGap && !it.isAd }?.endUtcMs ?: 0L
                     _uiState.update { cur ->
@@ -1815,10 +1863,14 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
-                val nextDelayMs = if (consecutiveFailures > 0) {
-                    (FEED_POLL_INTERVAL_MS * (1L shl (consecutiveFailures - 1))).coerceAtMost(15_000L)
-                } else {
-                    FEED_POLL_INTERVAL_MS
+                val stillWakingColdServer = !sessionContactedServer &&
+                    coldStartGraceUntilElapsedMs > 0L &&
+                    SystemClock.elapsedRealtime() < coldStartGraceUntilElapsedMs
+                val nextDelayMs = when {
+                    consecutiveFailures > 0 && stillWakingColdServer -> COLD_WAKE_POLL_RETRY_MS
+                    consecutiveFailures > 0 ->
+                        (FEED_POLL_INTERVAL_MS * (1L shl (consecutiveFailures - 1))).coerceAtMost(15_000L)
+                    else -> FEED_POLL_INTERVAL_MS
                 }
                 delay(nextDelayMs)
             }
@@ -1954,11 +2006,12 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             while (isActive && feedActive && isSubtitleSessionAllowed() && !isAbairQuotaKnownExhaustedToday()) {
                 val pingUrl = effectivePresenceUrl()
                 val secret = _uiState.value.appSecret
+                var pingOk = true
                 if (pingUrl.isNotBlank()) {
                     hasSentActivePresencePing = true
                     val seq = presenceSeq.incrementAndGet()
                     val behindMs = currentBehindFrontierMs()
-                    repository.sendPresencePing(
+                    pingOk = repository.sendPresencePing(
                         pingUrl,
                         clientId,
                         stop = false,
@@ -1967,7 +2020,10 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                         behindMs = behindMs,
                     )
                 }
-                if (firstPing) {
+                if (!pingOk) {
+                    // Retry promptly while Fly.io wakes from cold stop instead of waiting 25s
+                    delay(COLD_WAKE_POLL_RETRY_MS)
+                } else if (firstPing) {
                     // Quick follow-up ping guards against any in-flight pause stop=1 racing on quick resume
                     firstPing = false
                     delay(1_500L)
@@ -2191,10 +2247,26 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        RadioPlaybackBridge.onPlay = null
-        RadioPlaybackBridge.onPause = null
-        RadioPlaybackBridge.onStop = null
-        RadioPlaybackBridge.syncService(getApplication(), active = false, playing = false)
+        val keepAliveInBackground = cloisApp != null &&
+            hlsPlayer.isPlayRequested() &&
+            RadioPlaybackBridge.isActive
+
+        isAppInForeground = false
+        pausedSubtitlesInBackground = false
+        backgroundSubtitleGraceJob?.cancel()
+        backgroundSubtitleGraceJob = null
+        audioFocusPauseGraceJob?.cancel()
+        audioFocusPauseGraceJob = null
+        pausedServiceTimeoutJob?.cancel()
+        pausedServiceTimeoutJob = null
+        quotaJob?.cancel()
+        quotaJob = null
+        feedActive = false
+        resetPreRollAdState()
+        clockJob?.cancel()
+        pollJob?.cancel()
+        presenceJob?.cancel()
+
         val pingUrl = effectivePresenceUrl()
         val secret = _uiState.value.appSecret
         if (hasSentActivePresencePing && pingUrl.isNotBlank()) {
@@ -2207,20 +2279,20 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 repo.sendPresencePing(pingUrl, cid, stop = true, appSecret = secret, seq = seq)
             }
         }
-        isAppInForeground = false
-        pausedSubtitlesInBackground = false
-        backgroundSubtitleGraceJob?.cancel()
-        backgroundSubtitleGraceJob = null
-        audioFocusPauseGraceJob?.cancel()
-        audioFocusPauseGraceJob = null
-        quotaJob?.cancel()
-        quotaJob = null
-        feedActive = false
-        resetPreRollAdState()
-        clockJob?.cancel()
-        pollJob?.cancel()
-        presenceJob?.cancel()
-        hlsPlayer.release()
+
+        if (keepAliveInBackground) {
+            cloisApp?.bindDetachedPlaybackControls(_uiState.value.streamUrl)
+        } else {
+            RadioPlaybackBridge.onPlay = null
+            RadioPlaybackBridge.onPause = null
+            RadioPlaybackBridge.onStop = null
+            RadioPlaybackBridge.syncService(getApplication(), active = false, playing = false)
+            if (cloisApp != null) {
+                hlsPlayer.stop()
+            } else {
+                hlsPlayer.release()
+            }
+        }
         super.onCleared()
     }
 
@@ -2230,7 +2302,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_PRESENCE_URL = "presence_ping_url"
         private const val KEY_APP_SECRET = "app_secret"
         private const val KEY_GITHUB_WAKE_TOKEN = "github_wake_token"
-        private const val KEY_SYNC_OFFSET_MS = "sync_offset_ms"
         private const val KEY_CACHED_QUOTA_DAY = "cached_quota_utc_day"
         private const val KEY_CACHED_QUOTA_TIER = "cached_quota_tier"
         private const val KEY_CACHED_QUOTA_STATUS = "cached_quota_status"
@@ -2242,13 +2313,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_COACH_HINTS_DISMISSED = "coach_hints_dismissed"
         private const val KEY_WORD_HIGHLIGHTING = "word_highlighting_enabled"
         private const val KEY_ANIMATE_WAVEFORMS = "animate_waveforms_enabled"
-        private const val KEY_SUBTITLE_LISTENING_MS = "subtitle_listening_ms"
         private const val KEY_ENGLISH_MODE = "english_display_mode"
         private const val KEY_TRANSLATION_MODE = "translation_engine_mode_v2"
         private const val KEY_THEME_MODE = "app_theme_mode"
-        private const val COACH_HINT_COUNT = 3
-        private const val COACH_HINTS_UNLOCK_MS = 60_000L
-        private const val COACH_HINTS_PERSIST_STEP_MS = 5_000L
         private const val MAX_SESSION_SEGMENTS = 120
         private const val AUDIO_FOCUS_PAUSE_GRACE_MS = 12_000L
         private const val BACKGROUND_SUBTITLE_GRACE_MS = 10_000L
@@ -2260,7 +2327,9 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         private const val AUDIO_GAP_OVERLAP_MS = 3_000L
         private const val GAP_MATCH_TOLERANCE_MS = 3_000L
         private const val COLD_WAKE_HINT_DELAY_MS = 2_000L
+        private const val COLD_WAKE_POLL_RETRY_MS = 3_000L
         private const val COLD_START_GRACE_MS = 25_000L
+        private const val PAUSED_FGS_TIMEOUT_MS = 3L * 60L * 1000L
         private const val MUSIC_HANDOFF_GRACE_MS = 250L
         private const val SPEECH_LEAD_IN_MS = 250L
         private const val UPCOMING_REVEAL_LEAD_MS = 250L

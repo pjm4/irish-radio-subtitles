@@ -239,10 +239,9 @@ class RnagHlsPlayer(context: Context) {
                             reason == Player.PLAY_WHEN_READY_CHANGE_REASON_SUPPRESSED_TOO_LONG
                         )
                     isLiveMode = false
-                    if (!pausedByAudioFocusLoss) {
-                        // Manual pause / noisy unplug keeps buffering RTÉ audio up to the -2m rail cap (0 API tokens)
-                        ramBuffer.enterPausedBuffering(lastKnownPlaybackUtcMs)
-                    }
+                    // Always enter paused buffering on pause OR audio focus loss so the 2-minute
+                    // buffer cap is strictly enforced and RTÉ downloads can never run indefinitely.
+                    ramBuffer.enterPausedBuffering(lastKnownPlaybackUtcMs)
                 } else {
                     pausedByAudioFocusLoss = false
                 }
@@ -344,9 +343,14 @@ class RnagHlsPlayer(context: Context) {
                     return
                 }
             }
+            // Stop background RTÉ polling when ExoPlayer enters a fatal error state so offline
+            // playback errors never keep retrying in the background until the user taps Retry/Play.
+            isLiveMode = false
+            ramBuffer.pauseIngestion()
             _state.value = _state.value.copy(
                 isPlaying = false,
                 isBuffering = false,
+                isLiveStreamActive = false,
                 errorMessage = error.localizedMessage ?: "HLS playback error",
             )
         }
@@ -470,13 +474,17 @@ class RnagHlsPlayer(context: Context) {
         exoPlayer.playWhenReady = true
     }
 
-    fun calibrateTimings(feedSegments: List<SubtitleSegment>) {
-        val updated = ramBuffer.calibrateAgainstPublisher(feedSegments)
+    suspend fun calibrateTimingsAsync(feedSegments: List<SubtitleSegment>) {
+        val updated = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            ramBuffer.calibrateAgainstPublisher(feedSegments)
+        }
         val cal = ramBuffer.getCalibrationStatus()
         if (updated || cal != _state.value.calibration) {
             refreshClock()
         }
     }
+
+    fun isActivelyIngesting(): Boolean = ramBuffer.isActivelyIngesting()
 
     fun getBufferedAdRuns(): List<BufferedAdRunInfo> = ramBuffer.getBufferedAdRuns()
 

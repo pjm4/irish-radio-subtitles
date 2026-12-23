@@ -1,0 +1,18 @@
+# Example Cloudflare Workers configuration for optional remote listener presence gating.
+# Copy to wrangler.toml, create a KV namespace (`npx wrangler kv namespace create PRESENCE_KV`),
+# replace the namespace id below, set APP_SECRET (`npx wrangler secret put APP_SECRET`),
+# and deploy (`npx wrangler deploy`).
+
+name = "clois-presence"
+main = "presence-worker.js"
+compatibility_date = "2025-01-01"
+
+[[kv_namespaces]]
+binding = "PRESENCE_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+[vars]
+# Optional: restrict browser CORS origin (omit for Android-only deployments)
+# ALLOWED_ORIGIN = "https://radio.example.com"
+# Only set true if you intentionally want unauthenticated public presence pings:
+ALLOW_PUBLIC_PRESENCE = "false"

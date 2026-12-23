@@ -1,9 +1,11 @@
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
 ----------------------------------------------------
 
-Copyright (c) 2020 The Newsreader Project Authors (https://github.com/productiontype/Newsreader)
-Copyright (c) 2019 The Red Hat Display Project Authors (https://github.com/RedHatOfficial/RedHatFont)
-Copyright (c) 2023 The Reddit Font Project Authors (https://github.com/reddit/redditsans)
+Copyright 2020 The Newsreader Project Authors (https://github.com/productiontype/Newsreader)
+Copyright 2024 The Red Hat Project Authors (https://github.com/RedHatOfficial/RedHatFont)
+Copyright (c) 2020-2023, Reddit, Inc. (https://github.com/reddit/redditsans)
+
+Note: The Google Fonts distributions bundled in this repository declare no Reserved Font Names in their OFL.txt headers; separate trademark rights (including "Red Hat" and "Reddit") remain reserved by their respective owners.
 
 PREAMBLE
 The goals of the Open Font License (OFL) are to stimulate worldwide

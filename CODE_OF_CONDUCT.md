@@ -22,6 +22,8 @@ Examples of unacceptable behavior:
 
 Project maintainers are responsible for clarifying and enforcing our standards of acceptable behavior and will take appropriate and fair corrective action in response to any behavior deemed inappropriate, threatening, offensive, or harmful.
 
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported via the repository at [github.com/pjm4/irish-radio-subtitles](https://github.com/pjm4/irish-radio-subtitles) (or privately via the repository's **Security** tab for sensitive reports). All complaints will be reviewed and investigated promptly and fairly.
+
 ## Attribution
 
 This Code of Conduct is adapted from the [Contributor Covenant](https://www.contributor-covenant.org), version 2.1.

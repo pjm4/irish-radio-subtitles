@@ -6,5 +6,8 @@ radio.example.com {
         # Flush SSE (/api/live/events) and continuous MP3 (/api/live/stream.mp3) immediately
         flush_interval -1
         header_up X-Forwarded-For {remote_host}
+        # Strip platform-specific IP headers so remote clients cannot spoof rate-limit keys
+        header_up -Fly-Client-IP
+        header_up -CF-Connecting-IP
     }
 }

@@ -37,10 +37,11 @@ function fileMatchesSha256(filePath, expectedHash) {
   }
 }
 
-async function downloadFirst(urls, outPath, minBytes, expectedSha256) {
+async function downloadFirst(urls, outPath, minBytes, maxBytes, expectedSha256) {
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   let lastErr = null;
   for (const url of urls) {
+    const tmp = `${outPath}.tmp.${process.pid}.${Date.now()}`;
     try {
       console.log(`Downloading ${url}...`);
       const res = await fetch(url, {
@@ -52,7 +53,23 @@ async function downloadFirst(urls, outPath, minBytes, expectedSha256) {
         lastErr = new Error(`HTTP ${res.status} from ${url}`);
         continue;
       }
-      const buf = Buffer.from(await res.arrayBuffer());
+      const declaredLen = Number(res.headers.get("content-length"));
+      if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+        lastErr = new Error(`Response too large (${declaredLen} > ${maxBytes} bytes) from ${url}`);
+        continue;
+      }
+      const chunks = [];
+      let total = 0;
+      if (res.body) {
+        for await (const chunk of res.body) {
+          total += chunk.length;
+          if (total > maxBytes) {
+            throw new Error(`Response exceeded ${maxBytes} byte cap from ${url}`);
+          }
+          chunks.push(Buffer.from(chunk));
+        }
+      }
+      const buf = Buffer.concat(chunks, total);
       if (buf.length < minBytes) {
         lastErr = new Error(`Too small (${buf.length} bytes) from ${url}`);
         continue;
@@ -65,7 +82,6 @@ async function downloadFirst(urls, outPath, minBytes, expectedSha256) {
         console.warn(lastErr.message);
         continue;
       }
-      const tmp = `${outPath}.tmp.${process.pid}`;
       fs.writeFileSync(tmp, buf);
       fs.renameSync(tmp, outPath);
       console.log(
@@ -73,6 +89,9 @@ async function downloadFirst(urls, outPath, minBytes, expectedSha256) {
       );
       return;
     } catch (err) {
+      try {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+      } catch {}
       lastErr = err;
     }
   }
@@ -81,12 +100,12 @@ async function downloadFirst(urls, outPath, minBytes, expectedSha256) {
 
 async function main() {
   if (!fileMatchesSha256(MODEL_PATH, EXPECTED_MODEL_SHA256)) {
-    await downloadFirst(MODEL_URLS, MODEL_PATH, 1_000_000, EXPECTED_MODEL_SHA256);
+    await downloadFirst(MODEL_URLS, MODEL_PATH, 1_000_000, 30 * 1024 * 1024, EXPECTED_MODEL_SHA256);
   } else {
     console.log(`Model verified OK: ${MODEL_PATH}`);
   }
   if (!fileMatchesSha256(CLASS_MAP_PATH, EXPECTED_CLASS_MAP_SHA256)) {
-    await downloadFirst(CLASS_MAP_URLS, CLASS_MAP_PATH, 5_000, EXPECTED_CLASS_MAP_SHA256);
+    await downloadFirst(CLASS_MAP_URLS, CLASS_MAP_PATH, 5_000, 1024 * 1024, EXPECTED_CLASS_MAP_SHA256);
   } else {
     console.log(`Class map verified OK: ${CLASS_MAP_PATH}`);
   }

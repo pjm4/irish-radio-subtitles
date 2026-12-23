@@ -1,96 +1,24 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { findFingerprintMatchInEntries, indexAdtsHashes, parseAdtsFrames } from "../ad-cache.mjs";
+import { writeFileAtomicAsync, writeFileAtomicSync } from "../lib/atomic-fs.mjs";
+import { computeBuildInfo } from "../lib/build-info.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, "..");
 
-function formatBuildTimestampUtc(date) {
-  const d = date instanceof Date && Number.isFinite(date.getTime()) ? date : new Date();
-  const pad = (n) => String(n).padStart(2, "0");
-  return (
-    `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}.` +
-    `${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}Z`
-  );
-}
-
-function parseBuildTimestamp(raw) {
-  const value = String(raw || "").trim();
-  if (!value) return null;
-  if (/^\d{10,13}$/.test(value)) {
-    const ms = value.length <= 10 ? Number(value) * 1000 : Number(value);
-    const d = new Date(ms);
-    return Number.isFinite(d.getTime()) ? d : null;
-  }
-  const compact = value.match(/^(\d{4})(\d{2})(\d{2})\.(\d{2})(\d{2})Z$/i);
-  if (compact) {
-    const [, y, mo, da, h, mi] = compact;
-    const d = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(da), Number(h), Number(mi)));
-    return Number.isFinite(d.getTime()) ? d : null;
-  }
-  const d = new Date(value);
-  return Number.isFinite(d.getTime()) ? d : null;
-}
-
-function readEnvOrFileBuildDate(rootDir, allowFileFallback) {
-  const fromEnv = parseBuildTimestamp(process.env.BUILD_TIME);
-  if (fromEnv) return fromEnv;
-  if (!allowFileFallback) return null;
-  try {
-    return parseBuildTimestamp(fs.readFileSync(path.join(rootDir, ".build-time"), "utf8"));
-  } catch {
-    return null;
-  }
-}
-
 function computePublisherBuildInfo() {
-  const startedAtMs = Date.now();
-  let gitSha = "";
-  let commitDate = null;
-  let isDirty = false;
-  try {
-    const logOut = execFileSync("git", ["log", "-1", "--format=%h %ct"], {
-      cwd: ROOT_DIR,
-      encoding: "utf8",
-      timeout: 2000,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    const [sha, epochSec] = logOut.split(/\s+/);
-    if (sha && /^[0-9a-f]{4,16}$/i.test(sha)) gitSha = sha;
-    if (epochSec && Number.isFinite(Number(epochSec))) {
-      commitDate = new Date(Number(epochSec) * 1000);
-    }
-    const dirtyOut = execFileSync("git", ["status", "--porcelain", "--", "publisher"], {
-      cwd: ROOT_DIR,
-      encoding: "utf8",
-      timeout: 2000,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    isDirty = dirtyOut.length > 0;
-  } catch {}
-
-  if (!gitSha) {
-    const envSha = (process.env.BUILD_SHA || "").trim();
-    if (/^[0-9a-f]{4,16}$/i.test(envSha)) gitSha = envSha;
-  }
-
-  const explicitBuildDate = readEnvOrFileBuildDate(ROOT_DIR, !commitDate);
-  let buildDate = explicitBuildDate || commitDate;
-  if (!explicitBuildDate && (isDirty || !buildDate)) {
-    try {
-      buildDate = fs.statSync(__filename).mtime;
-    } catch {
-      buildDate = new Date(startedAtMs);
-    }
-  }
-  const timestamp = formatBuildTimestampUtc(buildDate);
-  const shaSuffix = gitSha ? `-${gitSha}${isDirty ? "*" : ""}` : "";
+  const info = computeBuildInfo({
+    rootDir: ROOT_DIR,
+    filePath: __filename,
+    dirtyScopePath: "publisher",
+  });
   return {
-    id: `${timestamp}${shaSuffix}`,
-    startedAtMs,
+    id: info.id,
+    startedAtMs: info.startedAtMs,
   };
 }
 
@@ -101,7 +29,49 @@ const RNAG_HLS_URL =
 const ABAIR_API_KEY = (process.env.ABAIR_API_KEY || process.env.ABAIR_KEY || "").trim();
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || process.env.GEMINI_KEY || "").trim();
 const APP_SECRET = (process.env.APP_SECRET || "").trim();
+const ADMIN_KEY = (process.env.ADMIN_KEY || "").trim();
+const INTERNAL_PUBLISHER_TOKEN = (process.env.INTERNAL_PUBLISHER_TOKEN || "").trim();
+const LOCAL_SERVER_BASE = (
+  process.env.LOCAL_SERVER_URL || `http://127.0.0.1:${process.env.PORT || 3456}`
+).replace(/\/+$/, "");
+const SERVER_AD_CACHE_ENABLED =
+  process.env.PUBLISHER_AD_CACHE !== "false" &&
+  Boolean(INTERNAL_PUBLISHER_TOKEN || ADMIN_KEY);
 const ABAIR_BASE = "https://api.abair.ie/v4";
+
+const shutdownController = new AbortController();
+
+function fetchSignal(timeoutMs, extraSignal = null) {
+  const signals = [AbortSignal.timeout(timeoutMs), shutdownController.signal];
+  if (extraSignal) signals.push(extraSignal);
+  return AbortSignal.any(signals);
+}
+
+function sleepAbortable(ms, extraSignal = null) {
+  if (shutdownController.signal.aborted || extraSignal?.aborted || ms <= 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    const onAbort = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (extraSignal) extraSignal.removeEventListener("abort", onAbort);
+      shutdownController.signal.removeEventListener("abort", onAbort);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      if (extraSignal) extraSignal.removeEventListener("abort", onAbort);
+      shutdownController.signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    shutdownController.signal.addEventListener("abort", onAbort, { once: true });
+    if (extraSignal) extraSignal.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 // R2 S3-compatible upload config (optional — if unset, publishes only to LOCAL_OUT_PATH for LAN testing)
 const R2_ACCOUNT_ID = (process.env.R2_ACCOUNT_ID || "").trim();
@@ -145,21 +115,64 @@ const YAMNET_SHADOW_LOG_PATH =
   path.join(ROOT_DIR, "public", "data", "yamnet_shadow.jsonl");
 
 let yamnetModulePromise = null;
-let yamnetDisabledReason = "";
+let yamnetFatalReason = "";
+let yamnetConsecutiveErrors = 0;
+let yamnetCooldownUntilMs = 0;
+const YAMNET_MAX_CONSECUTIVE_ERRORS = 5;
+const YAMNET_ERROR_COOLDOWN_MS = 5 * 60 * 1000;
 
-async function runYamnetClassifier(aacBuf, durationSec) {
-  if (YAMNET_MODE === "off" || yamnetDisabledReason) return null;
+async function runYamnetClassifier(aacBuf, durationSec, signal = null) {
+  if (YAMNET_MODE === "off" || yamnetFatalReason) return null;
+  if (yamnetCooldownUntilMs > 0 && Date.now() < yamnetCooldownUntilMs) return null;
+  let mod;
   try {
     if (!yamnetModulePromise) {
       yamnetModulePromise = import("./yamnet/yamnet-gate.mjs");
     }
-    const mod = await yamnetModulePromise;
-    return await mod.classifyAacWithYamnet(aacBuf, durationSec);
+    mod = await yamnetModulePromise;
   } catch (err) {
-    yamnetDisabledReason = err?.message || String(err);
-    console.warn(`[YAMNet ${YAMNET_MODE}] Disabled after error (falling back to Gemini): ${yamnetDisabledReason}`);
+    yamnetFatalReason = err?.message || String(err);
+    console.warn(`[YAMNet ${YAMNET_MODE}] Fatal init error (disabled): ${yamnetFatalReason}`);
     return null;
   }
+  try {
+    const result = await mod.classifyAacWithYamnet(aacBuf, durationSec, {
+      includeTopClasses: YAMNET_MODE === "shadow",
+      signal: signal || shutdownController.signal,
+    });
+    yamnetConsecutiveErrors = 0;
+    yamnetCooldownUntilMs = 0;
+    return result;
+  } catch (err) {
+    if (shutdownController.signal.aborted || signal?.aborted) {
+      return null;
+    }
+    const msg = err?.message || String(err);
+    yamnetConsecutiveErrors++;
+    if (yamnetConsecutiveErrors >= YAMNET_MAX_CONSECUTIVE_ERRORS) {
+      yamnetCooldownUntilMs = Date.now() + YAMNET_ERROR_COOLDOWN_MS;
+      yamnetConsecutiveErrors = 0;
+      console.warn(
+        `[YAMNet ${YAMNET_MODE}] ${YAMNET_MAX_CONSECUTIVE_ERRORS} consecutive segment errors — ` +
+        `falling back to Gemini for ${Math.round(YAMNET_ERROR_COOLDOWN_MS / 60000)}m (${msg})`
+      );
+    } else {
+      console.warn(
+        `[YAMNet ${YAMNET_MODE}] Segment error (${yamnetConsecutiveErrors}/${YAMNET_MAX_CONSECUTIVE_ERRORS}, falling back to Gemini for this segment): ${msg}`
+      );
+    }
+    return null;
+  }
+}
+
+async function closeYamnetIfLoaded() {
+  if (!yamnetModulePromise) return;
+  try {
+    const mod = await yamnetModulePromise;
+    if (typeof mod?.closeYamnet === "function") {
+      await mod.closeYamnet();
+    }
+  } catch {}
 }
 
 export function classifyYamnetOutcome(yamnet, geminiGate) {
@@ -222,14 +235,107 @@ function recordYamnetShadow({ seq, startUtcMs, endUtcMs, yamnet, gate, gateMs, g
   );
 }
 
-const GEMINI_FALLBACK_MODELS = [
+function parseNonNegInt(raw, fallback) {
+  if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+}
+
+const IS_PROD = process.env.NODE_ENV === "production";
+const GEMINI_ALLOW_FLASH_FALLBACK = process.env.GEMINI_ALLOW_FLASH_FALLBACK === "true";
+const DEFAULT_GEMINI_MODELS = [
   "gemini-3.1-flash-lite-preview",
-  "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
   "gemini-flash-lite-latest",
-  "gemini-3-flash-preview",
+  ...(GEMINI_ALLOW_FLASH_FALLBACK ? ["gemini-3-flash-preview"] : []),
 ];
+const GEMINI_FALLBACK_MODELS = (() => {
+  const raw = String(process.env.GEMINI_MODELS || "").trim();
+  if (!raw) return DEFAULT_GEMINI_MODELS;
+  const parsed = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => /^[a-zA-Z0-9._-]+$/.test(s));
+  return parsed.length > 0 ? parsed : DEFAULT_GEMINI_MODELS;
+})();
+
+const GEMINI_DAILY_MAX_CALLS = parseNonNegInt(process.env.GEMINI_DAILY_MAX_CALLS, IS_PROD ? 4000 : 0);
+const GEMINI_DAILY_MAX_TOKENS = parseNonNegInt(process.env.GEMINI_DAILY_MAX_TOKENS, IS_PROD ? 1_500_000 : 0);
+
+function resolvePublisherUsagePath() {
+  const envPath = (process.env.PUBLISHER_GEMINI_USAGE_PATH || "").trim();
+  if (envPath) return envPath;
+  try {
+    if (fs.existsSync("/data") && fs.statSync("/data").isDirectory()) {
+      fs.accessSync("/data", fs.constants.W_OK);
+      return "/data/publisher_gemini_usage.json";
+    }
+  } catch {}
+  return path.join(ROOT_DIR, "public", "data", "publisher_gemini_usage.json");
+}
+
+const PUBLISHER_GEMINI_USAGE_FILE = resolvePublisherUsagePath();
+function loadPublisherGeminiUsage() {
+  const today = new Date().toISOString().slice(0, 10);
+  try {
+    if (fs.existsSync(PUBLISHER_GEMINI_USAGE_FILE)) {
+      const saved = JSON.parse(fs.readFileSync(PUBLISHER_GEMINI_USAGE_FILE, "utf8"));
+      if (saved?.date === today) {
+        return {
+          date: today,
+          requestsToday: Number(saved.requestsToday || 0),
+          totalTokens: Number(saved.totalTokens || 0),
+        };
+      }
+    }
+  } catch {}
+  return { date: today, requestsToday: 0, totalTokens: 0 };
+}
+const publisherGeminiUsage = loadPublisherGeminiUsage();
+
+function rollPublisherGeminiUsageDay() {
+  const today = new Date().toISOString().slice(0, 10);
+  if (publisherGeminiUsage.date !== today) {
+    publisherGeminiUsage.date = today;
+    publisherGeminiUsage.requestsToday = 0;
+    publisherGeminiUsage.totalTokens = 0;
+  }
+}
+
+function assertPublisherGeminiBudget() {
+  rollPublisherGeminiUsageDay();
+  if (GEMINI_DAILY_MAX_CALLS > 0 && publisherGeminiUsage.requestsToday >= GEMINI_DAILY_MAX_CALLS) {
+    const err = new Error(`Publisher daily Gemini request cap reached (${GEMINI_DAILY_MAX_CALLS})`);
+    err.source = "gemini";
+    err.httpStatus = 429;
+    err.isRateLimit = true;
+    err.isBudgetCap = true;
+    throw err;
+  }
+  if (GEMINI_DAILY_MAX_TOKENS > 0 && publisherGeminiUsage.totalTokens >= GEMINI_DAILY_MAX_TOKENS) {
+    const err = new Error(`Publisher daily Gemini token cap reached (${GEMINI_DAILY_MAX_TOKENS})`);
+    err.source = "gemini";
+    err.httpStatus = 429;
+    err.isRateLimit = true;
+    err.isBudgetCap = true;
+    throw err;
+  }
+}
+
+function recordPublisherGeminiUsage(usageMeta) {
+  rollPublisherGeminiUsageDay();
+  const p = Number(usageMeta?.promptTokenCount || 0);
+  const c = Number(usageMeta?.candidatesTokenCount || 0);
+  const tot = Number(usageMeta?.totalTokenCount || p + c);
+  publisherGeminiUsage.requestsToday += 1;
+  publisherGeminiUsage.totalTokens += tot;
+  try {
+    writeFileAtomicSync(PUBLISHER_GEMINI_USAGE_FILE, JSON.stringify(publisherGeminiUsage), "utf8");
+  } catch {}
+}
+
 const rateLimitedModels = new Map();
+const modelBackoffCount = new Map();
 let nextGeminiStartMs = 0;
 let cachedAbairQuota = null;
 let cachedAbairQuotaAt = 0;
@@ -260,7 +366,7 @@ async function fetchAbairQuotaSummary(force = false) {
   try {
     const res = await fetch(`${ABAIR_BASE}/apikey/status`, {
       headers: { "abair-api-key": ABAIR_API_KEY },
-      signal: AbortSignal.timeout(6000),
+      signal: fetchSignal(6000),
     });
     if (!res.ok) return cachedAbairQuota;
     const data = await res.json();
@@ -409,8 +515,8 @@ function decodeId3Text(buf, start, end) {
   return body.toString("latin1").replace(/\0+$/, "").trim();
 }
 
-// Parse ID3v2 header + frames (PRIV pts, TXXX cue_type/ad_id/cue_id/ad_vast, TLEN, TIT2, TENC)
-// and strip leading ID3v2 bytes so downstream ASR gets clean ADTS AAC audio.
+// Parse stacked ID3v2 headers + frames (PRIV pts, TXXX cue_type/ad_id/cue_id/ad_vast, TLEN, TIT2)
+// and strip all leading ID3v2 tags so downstream ASR gets clean ADTS AAC audio.
 export function parseHlsAacSegment(buf) {
   let id3End = 0;
   let isAd = false;
@@ -418,19 +524,28 @@ export function parseHlsAacSegment(buf) {
   let cueId = "";
   let adId = "";
   let tlenMs = null;
-  let sawBroadcastEncoder = false;
 
-  if (buf.length >= 10 && buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
-    const version = buf[3];
+  while (
+    id3End + 10 <= buf.length &&
+    buf[id3End] === 0x49 &&
+    buf[id3End + 1] === 0x44 &&
+    buf[id3End + 2] === 0x33
+  ) {
+    const tagStart = id3End;
+    const version = buf[tagStart + 3];
     const tagSize =
-      ((buf[6] & 0x7f) << 21) |
-      ((buf[7] & 0x7f) << 14) |
-      ((buf[8] & 0x7f) << 7) |
-      (buf[9] & 0x7f);
-    id3End = Math.min(buf.length, 10 + tagSize);
+      ((buf[tagStart + 6] & 0x7f) << 21) |
+      ((buf[tagStart + 7] & 0x7f) << 14) |
+      ((buf[tagStart + 8] & 0x7f) << 7) |
+      (buf[tagStart + 9] & 0x7f);
+    const nextEnd = Math.min(buf.length, tagStart + 10 + tagSize);
+    if (nextEnd <= tagStart + 10) {
+      id3End = Math.min(buf.length, tagStart + 10);
+      break;
+    }
 
-    let pos = 10;
-    while (pos + 10 <= id3End) {
+    let pos = tagStart + 10;
+    while (pos + 10 <= nextEnd) {
       if (buf[pos] === 0) break;
       const frameId = buf.subarray(pos, pos + 4).toString("latin1");
       const frameSize =
@@ -441,8 +556,8 @@ export function parseHlsAacSegment(buf) {
             (buf[pos + 7] & 0x7f)
           : buf.readUInt32BE(pos + 4);
       const dataStart = pos + 10;
+      if (frameSize <= 0 || frameSize > nextEnd - dataStart) break;
       const dataEnd = dataStart + frameSize;
-      if (frameSize <= 0 || dataEnd > id3End) break;
 
       if (frameId === "PRIV") {
         const nul = buf.indexOf(0, dataStart);
@@ -463,8 +578,6 @@ export function parseHlsAacSegment(buf) {
         if (/advertisement/i.test(decodeId3Text(buf, dataStart, dataEnd))) {
           isAd = true;
         }
-      } else if (frameId === "TENC") {
-        sawBroadcastEncoder = true;
       } else if (frameId === "TXXX") {
         const enc = buf[dataStart];
         const isUtf16 = enc === 1 || enc === 2;
@@ -497,8 +610,8 @@ export function parseHlsAacSegment(buf) {
       pos = dataEnd;
     }
 
-    if (!isAd && id3End > 10) {
-      const id3Text = buf.subarray(0, id3End).toString("latin1");
+    if (!isAd && nextEnd > tagStart + 10) {
+      const id3Text = buf.subarray(tagStart, nextEnd).toString("latin1");
       if (
         id3Text.includes("ad_vast") ||
         /cue_type[^\x20-\x7e]*ad\b/i.test(id3Text) ||
@@ -507,6 +620,7 @@ export function parseHlsAacSegment(buf) {
         isAd = true;
       }
     }
+    id3End = nextEnd;
   }
 
   return {
@@ -515,7 +629,6 @@ export function parseHlsAacSegment(buf) {
     cueId,
     adId,
     tlenMs,
-    sawBroadcastEncoder,
     id3Bytes: id3End,
     audioBytes: buf.subarray(id3End),
   };
@@ -525,12 +638,24 @@ export function parseHlsAacSegment(buf) {
 // Triton leaves #EXTINF:...,Advertisement and ID3 ad_vast/cue_type=ad frozen on live broadcast
 // segments indefinitely after a pre-roll ad finishes, so ads must expire once TLEN elapses.
 export function createTritonAdTracker() {
+  const MAX_EXPIRED_AD_KEYS = 200;
   let activeAdKey = "";
   let activeAdEndPtsMs = null;
   let activeAdSegmentsSeen = 0;
   let activeAdMaxSegments = 4;
   let hasSeenAnySegment = false;
   const expiredAdKeys = new Set();
+
+  const rememberExpired = (key) => {
+    if (!key) return;
+    expiredAdKeys.delete(key);
+    expiredAdKeys.add(key);
+    while (expiredAdKeys.size > MAX_EXPIRED_AD_KEYS) {
+      const oldest = expiredAdKeys.keys().next().value;
+      if (oldest === undefined) break;
+      expiredAdKeys.delete(oldest);
+    }
+  };
 
   return {
     reset() {
@@ -541,13 +666,13 @@ export function createTritonAdTracker() {
       hasSeenAnySegment = false;
       expiredAdKeys.clear();
     },
-    isSegmentActiveAd({ isAdTitle, parsed, durSec = 9.98458 }) {
+    isSegmentActiveAd({ isAdTitle, parsed, durSec = 9.98458, isDiscontinuity = false }) {
       const isFirst = !hasSeenAnySegment;
       hasSeenAnySegment = true;
       const hasAdTag = Boolean(isAdTitle || parsed.isAd);
       if (!hasAdTag) {
         if (activeAdKey) {
-          expiredAdKeys.add(activeAdKey);
+          rememberExpired(activeAdKey);
           activeAdKey = "";
           activeAdEndPtsMs = null;
         }
@@ -555,22 +680,26 @@ export function createTritonAdTracker() {
       }
 
       const adKey = parsed.cueId || parsed.adId || "default_ad";
+      // On an explicit HLS discontinuity, allow a fresh ID-less ad break to track cleanly
+      if (isDiscontinuity && adKey === "default_ad" && activeAdKey === "default_ad") {
+        activeAdKey = "";
+        activeAdEndPtsMs = null;
+        activeAdSegmentsSeen = 0;
+      }
       if (expiredAdKeys.has(adKey)) {
         return false;
       }
 
-      const durationMs = Math.max(10000, Math.min(60000, parsed.tlenMs || 35000));
+      const durationMs = Math.max(10000, Math.min(90000, parsed.tlenMs || 35000));
       const ptsMs = parsed.privMs;
       const segDurMs = Math.max(1000, Math.round((durSec || 9.98458) * 1000));
 
       if (adKey !== activeAdKey) {
-        if (activeAdKey) expiredAdKeys.add(activeAdKey);
+        if (activeAdKey) rememberExpired(activeAdKey);
         activeAdKey = adKey;
         activeAdSegmentsSeen = 1;
         activeAdMaxSegments = Math.max(1, Math.round(durationMs / segDurMs));
         if (ptsMs !== null && Number.isFinite(ptsMs)) {
-          // On the first segment observed in a session (e.g. seg #2 at priv=9984ms), Triton's
-          // pre-roll ad started at priv=0ms, so subtract the already-elapsed portion.
           const elapsedIntoFirst = isFirst && ptsMs >= 0 && ptsMs < durationMs ? ptsMs : 0;
           activeAdEndPtsMs = (ptsMs - elapsedIntoFirst) + durationMs;
         } else {
@@ -588,7 +717,7 @@ export function createTritonAdTracker() {
       const expiredByCount = activeAdEndPtsMs === null && activeAdSegmentsSeen > activeAdMaxSegments;
 
       if (expiredByPts || expiredByCount) {
-        expiredAdKeys.add(adKey);
+        rememberExpired(adKey);
         activeAdKey = "";
         activeAdEndPtsMs = null;
         return false;
@@ -743,7 +872,7 @@ export function parseHlsMediaPlaylist(playlistText, playlistUrl, sessionClock = 
 export async function resolveChildPlaylistUrl(masterUrl) {
   const res = await fetch(masterUrl, {
     headers: { "User-Agent": "CloisGaeilgePublisher/1.0" },
-    signal: AbortSignal.timeout(10000),
+    signal: fetchSignal(10000),
   });
   if (!res.ok) throw new Error(`Master playlist HTTP ${res.status}`);
   const text = await res.text();
@@ -758,26 +887,51 @@ export async function resolveChildPlaylistUrl(masterUrl) {
   return new URL(childLine, res.url || masterUrl).toString();
 }
 
-async function waitGeminiSpacing() {
+async function waitGeminiSpacing(signal = null) {
   const now = Date.now();
   const target = Math.max(now, nextGeminiStartMs);
   nextGeminiStartMs = target + 350;
   const waitMs = target - now;
   if (waitMs > 0) {
-    await new Promise((r) => setTimeout(r, waitMs));
+    await sleepAbortable(waitMs, signal);
   }
 }
 
-async function callGemini(bodyObj) {
-  await waitGeminiSpacing();
+export function nextModelCooldownMs(model) {
+  const prevCount = modelBackoffCount.get(model) || 0;
+  const nextCount = Math.min(5, prevCount + 1);
+  modelBackoffCount.set(model, nextCount);
+  const baseMs = Math.min(300000, 15000 * (2 ** (nextCount - 1)));
+  const jitterMs = Math.floor(Math.random() * 3000);
+  return baseMs + jitterMs;
+}
+
+async function callGemini(bodyObj, signal = null) {
+  assertPublisherGeminiBudget();
+  await waitGeminiSpacing(signal);
+  if (shutdownController.signal.aborted || signal?.aborted) {
+    throw new Error("Gemini request aborted");
+  }
   const now = Date.now();
   const active = GEMINI_FALLBACK_MODELS.filter((m) => (rateLimitedModels.get(m) || 0) < now);
-  const candidates = active.length ? active : GEMINI_FALLBACK_MODELS;
+  if (active.length === 0) {
+    const earliest = Math.min(...GEMINI_FALLBACK_MODELS.map((m) => rateLimitedModels.get(m) || now + 15000));
+    const retryAfterMs = Math.max(1000, earliest - now);
+    const err = new Error(`All Gemini models in cooldown; retry in ${Math.ceil(retryAfterMs / 1000)}s`);
+    err.source = "gemini";
+    err.httpStatus = 429;
+    err.isRateLimit = true;
+    err.retryAfterMs = retryAfterMs;
+    throw err;
+  }
   let firstErr = "";
   let lastErr = "No Gemini model succeeded";
   let lastStatus = 0;
 
-  for (const model of candidates) {
+  for (const model of active) {
+    if (shutdownController.signal.aborted || signal?.aborted) {
+      throw new Error("Gemini request aborted");
+    }
     try {
       const reqBody = bodyObj?.generationConfig && !bodyObj.generationConfig.thinkingConfig
         ? {
@@ -786,7 +940,7 @@ async function callGemini(bodyObj) {
               ...bodyObj.generationConfig,
               ...(/^gemini-3/i.test(model)
                 ? { thinkingConfig: { thinkingLevel: "minimal" } }
-                : /^gemini-2\.5-/i.test(model)
+                : /^gemini-2\.5-|flash-lite-latest/i.test(model)
                   ? { thinkingConfig: { thinkingBudget: 0 } }
                   : {}),
             },
@@ -801,10 +955,15 @@ async function callGemini(bodyObj) {
             "x-goog-api-key": GEMINI_API_KEY,
           },
           body: JSON.stringify(reqBody),
-          signal: AbortSignal.timeout(15000),
+          signal: fetchSignal(15000, signal),
         }
       );
-      if (res.ok) return await res.json();
+      if (res.ok) {
+        modelBackoffCount.delete(model);
+        const json = await res.json();
+        recordPublisherGeminiUsage(json.usageMetadata);
+        return json;
+      }
       const errText = await res.text();
       lastStatus = res.status;
       lastErr = `Gemini (${model}) HTTP ${res.status}: ${errText.slice(0, 180)}`;
@@ -815,6 +974,8 @@ async function callGemini(bodyObj) {
       }
       if (res.status === 429 || res.status === 503) {
         if (/spend.?cap|monthly spending cap/i.test(errText)) {
+          const capUntil = Date.now() + 3600000;
+          for (const m of GEMINI_FALLBACK_MODELS) rateLimitedModels.set(m, capUntil);
           const capErr = new Error(lastErr);
           capErr.source = "gemini";
           capErr.httpStatus = res.status;
@@ -822,7 +983,7 @@ async function callGemini(bodyObj) {
           capErr.isSpendCap = true;
           throw capErr;
         }
-        rateLimitedModels.set(model, Date.now() + 15000);
+        rateLimitedModels.set(model, Date.now() + nextModelCooldownMs(model));
         continue;
       }
       const fatal = new Error(lastErr);
@@ -830,12 +991,12 @@ async function callGemini(bodyObj) {
       fatal.httpStatus = res.status;
       throw fatal;
     } catch (err) {
-      if (err?.isSpendCap || (err?.source === "gemini" && err?.httpStatus && err.httpStatus !== 429 && err.httpStatus !== 503)) {
+      if (err?.isSpendCap || err?.isBudgetCap || (err?.source === "gemini" && err?.httpStatus && err.httpStatus !== 429 && err.httpStatus !== 503)) {
         throw err;
       }
       lastErr = err?.message || String(err);
       if (!firstErr) firstErr = lastErr;
-      rateLimitedModels.set(model, Date.now() + 10000);
+      rateLimitedModels.set(model, Date.now() + nextModelCooldownMs(model));
     }
   }
   const combinedMsg = firstErr && firstErr !== lastErr ? `${firstErr} | last: ${lastErr}` : lastErr;
@@ -846,7 +1007,7 @@ async function callGemini(bodyObj) {
   throw err;
 }
 
-export async function detectSpokenIrish(audioBuf, mimeType, durationSec = 10) {
+export async function detectSpokenIrish(audioBuf, mimeType, durationSec = 10, signal = null) {
   const durLabel = Number(durationSec || 10).toFixed(1);
   const json = await callGemini({
     contents: [
@@ -869,7 +1030,7 @@ export async function detectSpokenIrish(audioBuf, mimeType, durationSec = 10) {
       temperature: 0.0,
       maxOutputTokens: 180,
     },
-  });
+  }, signal);
   const raw = json.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
   try {
     const parsed = JSON.parse(raw);
@@ -956,8 +1117,11 @@ function isAbairQuotaOrAuthError(status, message = "", data = null) {
   return status === 401 || status === 403;
 }
 
-async function transcribeWithAbair(audioBuf, fileName, mimeType) {
+async function transcribeWithAbair(audioBuf, fileName, mimeType, signal = null) {
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (shutdownController.signal.aborted || signal?.aborted) {
+      throw new Error("ABAIR request aborted");
+    }
     try {
       const form = new FormData();
       form.append("file", new Blob([audioBuf], { type: mimeType }), fileName);
@@ -966,7 +1130,7 @@ async function transcribeWithAbair(audioBuf, fileName, mimeType) {
         method: "POST",
         headers: { "abair-api-key": ABAIR_API_KEY },
         body: form,
-        signal: AbortSignal.timeout(18000),
+        signal: fetchSignal(18000, signal),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -979,9 +1143,10 @@ async function transcribeWithAbair(audioBuf, fileName, mimeType) {
       }
       return String(data.text || "").trim();
     } catch (err) {
+      if (shutdownController.signal.aborted || signal?.aborted) throw err;
       if (err && !err.source) err.source = "abair";
       if (attempt === 0 && !err?.isQuotaError && (!err?.httpStatus || err.httpStatus >= 500)) {
-        await new Promise((r) => setTimeout(r, 600));
+        await sleepAbortable(600, signal);
         continue;
       }
       throw err;
@@ -990,7 +1155,7 @@ async function transcribeWithAbair(audioBuf, fileName, mimeType) {
   return "";
 }
 
-export async function translateIrish(gaText) {
+export async function translateIrish(gaText, signal = null) {
   const json = await callGemini({
     contents: [
       {
@@ -1013,7 +1178,7 @@ export async function translateIrish(gaText) {
       temperature: 0.1,
       maxOutputTokens: 180,
     },
-  });
+  }, signal);
   const raw = json.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
   try {
     const parsed = JSON.parse(raw);
@@ -1046,10 +1211,27 @@ function sha256Hex(data) {
   return crypto.createHash("sha256").update(data).digest("hex");
 }
 
+// RFC 3986 URI path segment encoding for AWS SigV4 canonical URIs
+export function encodeR2UriPath(bucket, key) {
+  const encodeSeg = (seg) =>
+    encodeURIComponent(seg).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  const keyParts = String(key || "")
+    .replace(/^\/+/, "")
+    .split("/")
+    .filter(Boolean)
+    .map(encodeSeg);
+  return `/${encodeSeg(String(bucket || "").trim())}/${keyParts.join("/")}`;
+}
+
+let r2ConsecutiveErrors = 0;
+let r2BackoffUntilMs = 0;
+
 async function uploadJsonToR2(jsonString) {
   if (!R2_ENABLED) return;
+  const nowMs = Date.now();
+  if (r2BackoffUntilMs > nowMs) return;
   const host = `${R2_ACCOUNT_ID}.r2.cloudflarestorage.com`;
-  const canonicalUri = `/${R2_BUCKET}/${R2_OBJECT_KEY}`;
+  const canonicalUri = encodeR2UriPath(R2_BUCKET, R2_OBJECT_KEY);
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
   const dateStamp = amzDate.slice(0, 8);
@@ -1106,23 +1288,32 @@ async function uploadJsonToR2(jsonString) {
       Authorization: authorization,
     },
     body: bodyBuf,
-    signal: AbortSignal.timeout(10000),
+    signal: fetchSignal(10000),
   });
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
     throw new Error(`R2 upload HTTP ${res.status}: ${errText.slice(0, 160)}`);
   }
+  r2ConsecutiveErrors = 0;
+  r2BackoffUntilMs = 0;
 }
 
 async function writeFeed(feedObj) {
-  const jsonString = JSON.stringify(feedObj, null, 2);
-  fs.mkdirSync(path.dirname(LOCAL_OUT_PATH), { recursive: true });
-  const tmp = `${LOCAL_OUT_PATH}.tmp.${process.pid}`;
-  await fs.promises.writeFile(tmp, jsonString, "utf8");
-  await fs.promises.rename(tmp, LOCAL_OUT_PATH);
+  const jsonString = JSON.stringify(feedObj);
+  await writeFileAtomicAsync(LOCAL_OUT_PATH, jsonString, "utf8");
 
   if (R2_ENABLED) {
-    await uploadJsonToR2(jsonString);
+    try {
+      await uploadJsonToR2(jsonString);
+    } catch (r2Err) {
+      if (shutdownController.signal.aborted) return;
+      r2ConsecutiveErrors++;
+      const backoffMs = Math.min(120000, 3000 * (2 ** Math.min(5, r2ConsecutiveErrors - 1)));
+      r2BackoffUntilMs = Date.now() + backoffMs;
+      console.warn(
+        `R2 upload warning (backing off ${Math.round(backoffMs / 1000)}s; keeping live HLS session): ${r2Err?.message || r2Err}`
+      );
+    }
   }
 }
 
@@ -1132,24 +1323,55 @@ const MAX_PAUSED_BUFFER_SEGS = 18;
 const MAX_LISTENER_BEHIND_MS = 130000;
 const LIVE_FRONTIER_CUSHION_MS = 32000;
 
-async function fetchListenerPresence() {
+const PRESENCE_CACHE_ACTIVE_MS = 2000;
+const PRESENCE_CACHE_IDLE_MS = 5000;
+let cachedPresence = null;
+let cachedPresenceAt = 0;
+let presenceInFlight = null;
+
+async function fetchListenerPresence({ force = false } = {}) {
   if (!PRESENCE_URL) return { active: true, maxBehindMs: 0 };
+  const now = Date.now();
+  if (!force && cachedPresence) {
+    const ttl = cachedPresence.active ? PRESENCE_CACHE_ACTIVE_MS : PRESENCE_CACHE_IDLE_MS;
+    if (now - cachedPresenceAt < ttl) {
+      return cachedPresence;
+    }
+  }
+  if (presenceInFlight) {
+    return await presenceInFlight;
+  }
+  presenceInFlight = (async () => {
+    try {
+      const headers = { "X-Publisher-Build": PUBLISHER_BUILD.id };
+      if (APP_SECRET) headers["X-App-Secret"] = APP_SECRET;
+      const res = await fetch(PRESENCE_URL, { headers, signal: fetchSignal(4000) });
+      if (!res.ok) {
+        cachedPresence = { active: false, maxBehindMs: 0 };
+        cachedPresenceAt = Date.now();
+        return cachedPresence;
+      }
+      const data = await res.json();
+      const active = Number(data.activeListeners ?? data.listeners ?? 0) > 0;
+      const rawBehind = data.maxBehindMs;
+      const parsedBehind = rawBehind !== undefined && rawBehind !== null ? Number(rawBehind) : NaN;
+      const maxBehindMs = Number.isFinite(parsedBehind)
+        ? Math.max(0, Math.min(MAX_LISTENER_BEHIND_MS, parsedBehind))
+        : PAUSE_KEEP_SESSION_MS;
+      cachedPresence = { active, maxBehindMs };
+      cachedPresenceAt = Date.now();
+      return cachedPresence;
+    } catch {
+      // Fail closed when presence gating is enabled so ABAIR never runs unattended
+      cachedPresence = { active: false, maxBehindMs: 0 };
+      cachedPresenceAt = Date.now();
+      return cachedPresence;
+    }
+  })();
   try {
-    const headers = { "X-Publisher-Build": PUBLISHER_BUILD.id };
-    if (APP_SECRET) headers["X-App-Secret"] = APP_SECRET;
-    const res = await fetch(PRESENCE_URL, { headers, signal: AbortSignal.timeout(4000) });
-    if (!res.ok) return { active: false, maxBehindMs: 0 };
-    const data = await res.json();
-    const active = Number(data.activeListeners ?? data.listeners ?? 0) > 0;
-    const rawBehind = data.maxBehindMs;
-    const parsedBehind = rawBehind !== undefined && rawBehind !== null ? Number(rawBehind) : NaN;
-    const maxBehindMs = Number.isFinite(parsedBehind)
-      ? Math.max(0, Math.min(MAX_LISTENER_BEHIND_MS, parsedBehind))
-      : PAUSE_KEEP_SESSION_MS;
-    return { active, maxBehindMs };
-  } catch {
-    // Fail closed when presence gating is enabled so ABAIR never runs unattended
-    return { active: false, maxBehindMs: 0 };
+    return await presenceInFlight;
+  } finally {
+    presenceInFlight = null;
   }
 }
 
@@ -1179,11 +1401,19 @@ async function runPublisher() {
     console.error("Missing ABAIR_KEY or GEMINI_API_KEY in .env (or pass --dry-run to test HLS parsing only).");
     process.exit(1);
   }
+  if (!DRY_RUN && R2_ENABLED && !RAW_PRESENCE_ENV) {
+    console.error(
+      "Refusing to start R2 publishing without PRESENCE_URL (prevents accidental 24/7 API spend). " +
+      "Set PRESENCE_URL=<your-presence-endpoint> or explicitly PRESENCE_URL=none to run always-on."
+    );
+    process.exit(1);
+  }
 
   console.log(
     `Clois Gaeilge HLS Publisher starting | Build=${PUBLISHER_BUILD.id} | Source=${RNAG_HLS_URL} | Pair=${HLS_PAIR_SEGMENTS}x10s | Concurrency=${MAX_CONCURRENT_BATCHES} | ` +
     `Audio=raw-AAC | R2=${R2_ENABLED ? `${R2_BUCKET}/${R2_OBJECT_KEY}` : "local-only"} | ` +
-    `Presence=${PRESENCE_URL || "disabled (always-on)"} | DryRun=${DRY_RUN} | Yamnet=${YAMNET_MODE}`
+    `Presence=${PRESENCE_URL || "disabled (always-on)"} | DryRun=${DRY_RUN} | Yamnet=${YAMNET_MODE} | ` +
+    `GeminiCap=${GEMINI_DAILY_MAX_CALLS || "off"}req/${GEMINI_DAILY_MAX_TOKENS || "off"}tok`
   );
   if (PRESENCE_URL) {
     console.log("Waiting for an active listener to press Play (0 API tokens while idle)...");
@@ -1194,7 +1424,10 @@ async function runPublisher() {
   let sessionHasPublished = false;
   let lastPublishedStatusMsg = "";
   let consecutiveErrors = 0;
+  let segFetchErrors = 0;
   let abairQuotaExhaustedUntilMs = 0;
+  let geminiPausedUntilMs = 0;
+  let geminiPauseReason = "";
   let isPaused = false;
   let pausedAtMs = 0;
   let pausedIdleCleared = false;
@@ -1209,6 +1442,152 @@ async function runPublisher() {
   const inFlight = new Map(); // order -> entry (kept in insertion/chronological order)
   const publishedSegments = [];
   let running = true;
+
+  // Server-side pre-roll ad collector: buffers completed Triton pre-roll ads the publisher already
+  // fetches on session start and caches unseen Irish ads via loopback /api/ads/submit (0 phone upload).
+  const MAX_COLLECTED_AD_BYTES = 1_300_000;
+  let activeAdRun = null;
+  let adCacheSubmitInFlight = false;
+  const seenAdDigests = new Set();
+
+  const rememberAdDigest = (digest) => {
+    seenAdDigests.add(digest);
+    while (seenAdDigests.size > 120) {
+      const oldest = seenAdDigests.keys().next().value;
+      if (oldest === undefined) break;
+      seenAdDigests.delete(oldest);
+    }
+  };
+
+  const buildLocalServerHeaders = (includeInternalAuth = false) => {
+    const h = { "Content-Type": "application/json" };
+    if (APP_SECRET) h["X-App-Secret"] = APP_SECRET;
+    if (includeInternalAuth) {
+      if (INTERNAL_PUBLISHER_TOKEN) h["X-Internal-Token"] = INTERNAL_PUBLISHER_TOKEN;
+      if (ADMIN_KEY) h["X-Admin-Key"] = ADMIN_KEY;
+    }
+    return h;
+  };
+
+  const flushCollectedPreRollAd = () => {
+    const run = activeAdRun;
+    activeAdRun = null;
+    if (!run || DRY_RUN || !SERVER_AD_CACHE_ENABLED || adCacheSubmitInFlight || !running) return;
+    if (abairQuotaExhaustedUntilMs > Date.now() || geminiPausedUntilMs > Date.now()) return;
+    if (run.overflowed || run.chunks.length === 0) return;
+    if (run.totalDurMs < 4000 || run.totalDurMs > 65000) return;
+    // Only cache complete pre-roll ads captured from the beginning so cue timings align from 0ms
+    const startedAtBeginning = run.chained || run.firstPrivMs === null || run.firstPrivMs < 2500;
+    if (!startedAtBeginning) return;
+    if (run.tlenMs > 0 && run.totalDurMs < run.tlenMs - 3500) return;
+
+    const combinedBuf = Buffer.concat(run.chunks, run.totalBytes);
+    const digest = crypto
+      .createHash("sha256")
+      .update(combinedBuf.subarray(0, Math.min(combinedBuf.length, 8192)))
+      .digest("hex")
+      .slice(0, 16);
+    if (seenAdDigests.has(digest)) return;
+    rememberAdDigest(digest);
+
+    adCacheSubmitInFlight = true;
+    (async () => {
+      try {
+        const parsedAd = parseAdtsFrames(combinedBuf);
+        if (parsedAd.frames.length < 180 || parsedAd.durationMs < 4000 || parsedAd.durationMs > 65000) {
+          return;
+        }
+        const hashIndex = indexAdtsHashes(parsedAd.buf, parsedAd.frames, parsedAd.sampleRate);
+        const lookupRes = await fetch(`${LOCAL_SERVER_BASE}/api/ads/lookup`, {
+          method: "POST",
+          headers: buildLocalServerHeaders(false),
+          body: JSON.stringify({ adId: run.adId, tlenMs: run.tlenMs || parsedAd.durationMs }),
+          signal: fetchSignal(5000),
+        });
+        if (lookupRes.ok) {
+          const lookupData = await lookupRes.json().catch(() => ({}));
+          const candidates = Array.isArray(lookupData?.candidates) ? lookupData.candidates : [];
+          const hit = findFingerprintMatchInEntries(candidates, hashIndex, 2);
+          if (hit) {
+            if (run.adId && !(hit.entry.adIds || []).includes(run.adId)) {
+              await fetch(`${LOCAL_SERVER_BASE}/api/ads/lookup`, {
+                method: "POST",
+                headers: buildLocalServerHeaders(true),
+                body: JSON.stringify({
+                  adId: run.adId,
+                  tlenMs: run.tlenMs || parsedAd.durationMs,
+                  hitCacheKey: hit.entry.cacheKey,
+                }),
+                signal: fetchSignal(5000),
+              }).catch(() => {});
+            }
+            console.log(
+              `[AdCache] Server-side pre-roll hit (${run.adId || "anon"}, ${Math.round(parsedAd.durationMs / 1000)}s, 0 tokens)`
+            );
+            return;
+          }
+        }
+
+        const subRes = await fetch(`${LOCAL_SERVER_BASE}/api/ads/submit`, {
+          method: "POST",
+          headers: buildLocalServerHeaders(true),
+          body: JSON.stringify({
+            adId: run.adId,
+            tlenMs: run.tlenMs || parsedAd.durationMs,
+            audioBase64: combinedBuf.toString("base64"),
+          }),
+          signal: fetchSignal(45000),
+        });
+        if (subRes.ok) {
+          const resJson = await subRes.json().catch(() => ({}));
+          console.log(
+            `[AdCache] Server-side cached pre-roll ad (${run.adId || "anon"}, status=${resJson?.entry?.status || "ok"}, cached=${Boolean(resJson?.cached)})`
+          );
+        } else {
+          const errText = await subRes.text().catch(() => "");
+          console.warn(`[AdCache] Server-side ad submit HTTP ${subRes.status}: ${errText.slice(0, 120)}`);
+        }
+      } catch (err) {
+        if (!shutdownController.signal.aborted) {
+          console.warn(`[AdCache] Server-side ad cache warning: ${err?.message || err}`);
+        }
+      } finally {
+        adCacheSubmitInFlight = false;
+      }
+    })();
+  };
+
+  const collectPreRollAdSegment = ({ parsed, durSec }) => {
+    const key = parsed.cueId || parsed.adId || "default_ad";
+    const segDurMs = Math.max(1000, Math.round((durSec || 9.98458) * 1000));
+    let chained = false;
+    if (activeAdRun && activeAdRun.key !== key) {
+      flushCollectedPreRollAd();
+      chained = true;
+    }
+    if (!activeAdRun) {
+      activeAdRun = {
+        key,
+        adId: parsed.adId || parsed.cueId || "",
+        tlenMs: parsed.tlenMs || 0,
+        firstPrivMs: parsed.privMs,
+        chained,
+        chunks: [],
+        totalBytes: 0,
+        totalDurMs: 0,
+        overflowed: false,
+      };
+    }
+    if (parsed.tlenMs && !activeAdRun.tlenMs) activeAdRun.tlenMs = parsed.tlenMs;
+    if (parsed.adId && !activeAdRun.adId) activeAdRun.adId = parsed.adId;
+    if (activeAdRun.totalBytes + parsed.audioBytes.length > MAX_COLLECTED_AD_BYTES) {
+      activeAdRun.overflowed = true;
+      return;
+    }
+    activeAdRun.chunks.push(Buffer.from(parsed.audioBytes));
+    activeAdRun.totalBytes += parsed.audioBytes.length;
+    activeAdRun.totalDurMs += segDurMs;
+  };
 
   const requeueBatch = (batch) => {
     if (!Array.isArray(batch) || batch.length === 0) return;
@@ -1226,6 +1605,7 @@ async function runPublisher() {
   };
 
   const resetSessionQueues = () => {
+    activeAdRun = null;
     sessionEpoch++;
     inFlight.clear();
     audioQueue.length = 0;
@@ -1233,8 +1613,11 @@ async function runPublisher() {
   };
 
   const stop = (sig) => {
+    if (!running) return;
     console.log(`Received ${sig}, stopping HLS publisher...`);
     running = false;
+    shutdownController.abort();
+    setTimeout(() => process.exit(0), 4000).unref();
   };
   process.on("SIGINT", () => stop("SIGINT"));
   process.on("SIGTERM", () => stop("SIGTERM"));
@@ -1267,7 +1650,7 @@ async function runPublisher() {
     lastPlaylistPollMs = Date.now();
     const plRes = await fetch(childUrl, {
       headers: { "User-Agent": "CloisGaeilgePublisher/1.0" },
-      signal: AbortSignal.timeout(10000),
+      signal: fetchSignal(10000),
     });
     if (!plRes.ok) {
       consecutiveErrors++;
@@ -1315,9 +1698,21 @@ async function runPublisher() {
 
       const segRes = await fetch(seg.url, {
         headers: { "User-Agent": "CloisGaeilgePublisher/1.0" },
-        signal: AbortSignal.timeout(12000),
+        signal: fetchSignal(12000),
       });
-      if (!segRes.ok) continue;
+      if (!segRes.ok) {
+        segFetchErrors++;
+        console.warn(`Segment #${seg.seq} HTTP ${segRes.status} (${segFetchErrors}/3)`);
+        if (segFetchErrors >= 3) {
+          console.warn("3 consecutive segment fetch errors — refreshing RTÉ HLS session...");
+          childUrl = "";
+          resetSessionQueues();
+          segFetchErrors = 0;
+          return false;
+        }
+        continue;
+      }
+      segFetchErrors = 0;
       const rawBuf = Buffer.from(await segRes.arrayBuffer());
       const parsed = parseHlsAacSegment(rawBuf);
 
@@ -1325,9 +1720,11 @@ async function runPublisher() {
         isAdTitle: seg.isAdTitle,
         parsed,
         durSec: seg.durSec,
+        isDiscontinuity: seg.isDiscontinuity,
       });
       if (isActiveAd) {
         pendingPair.length = 0;
+        collectPreRollAdSegment({ parsed, durSec: seg.durSec });
         console.log(
           `Segment #${seg.seq}: Skipping active Triton pre-roll ad ` +
           `(priv=${parsed.privMs ?? "?"}ms, tlen=${parsed.tlenMs ?? "?"}ms, 0 tokens)`
@@ -1336,6 +1733,10 @@ async function runPublisher() {
           await publishNow("Skipping RTÉ pre-roll ad...");
         }
         continue;
+      }
+
+      if (activeAdRun) {
+        flushCollectedPreRollAd();
       }
 
       audioQueue.push({
@@ -1352,6 +1753,7 @@ async function runPublisher() {
     return queuedAny;
   };
 
+  const BATCH_DEADLINE_MS = 28000;
   const launchBatchWorker = (batch, epochAtStart) => {
     const order = nextBatchOrder++;
     const startUtcMs = batch[0].startUtcMs;
@@ -1372,6 +1774,7 @@ async function runPublisher() {
 
     (async () => {
       const tStart = Date.now();
+      const batchDeadlineSignal = AbortSignal.timeout(BATCH_DEADLINE_MS);
       let gateMs = 0;
       let abairMs = 0;
       let trMs = 0;
@@ -1387,7 +1790,7 @@ async function runPublisher() {
 
         if (!gate) {
           if (YAMNET_MODE === "hybrid") {
-            const yamnet = await runYamnetClassifier(combinedAac, batchDurSec);
+            const yamnet = await runYamnetClassifier(combinedAac, batchDurSec, batchDeadlineSignal);
             if (epochAtStart !== sessionEpoch || !running) {
               entry.kind = "discard";
               return;
@@ -1421,27 +1824,15 @@ async function runPublisher() {
                   `${yamnet.totalMs}ms, rss=${yamnet.rssMb}MB) -> Gemini gate`
                 );
               }
-              if (GEMINI_API_KEY) {
-                const geminiGate = await detectSpokenIrish(combinedAac, "audio/aac", batchDurSec);
-                gate = { ...geminiGate, gateSource: "gemini", yamnet };
-              } else {
-                gate = {
-                  hasSpokenIrish: true,
-                  category: "spoken_irish",
-                  speechStartSec: yamnet?.speechStartSec ?? null,
-                  speechEndSec: yamnet?.speechEndSec ?? null,
-                  gateSource: "yamnet",
-                  yamnetReason: yamnet?.reason || "borderline_no_gemini",
-                  yamnet,
-                };
-              }
+              const geminiGate = await detectSpokenIrish(combinedAac, "audio/aac", batchDurSec, batchDeadlineSignal);
+              gate = { ...geminiGate, gateSource: "gemini", yamnet };
             }
           } else {
             const yamnetShadowPromise =
               YAMNET_MODE === "shadow" && !yamnetShadow
-                ? runYamnetClassifier(combinedAac, batchDurSec)
+                ? runYamnetClassifier(combinedAac, batchDurSec, batchDeadlineSignal)
                 : Promise.resolve(yamnetShadow);
-            const geminiGate = await detectSpokenIrish(combinedAac, "audio/aac", batchDurSec);
+            const geminiGate = await detectSpokenIrish(combinedAac, "audio/aac", batchDurSec, batchDeadlineSignal);
             gate = { ...geminiGate, gateSource: "gemini" };
             yamnetShadow = await yamnetShadowPromise;
             if (yamnetShadow) batch[0]._cachedYamnetShadow = yamnetShadow;
@@ -1479,7 +1870,7 @@ async function runPublisher() {
         let gaRaw = batch[0]._cachedGa;
         if (!gaRaw) {
           const tAbair = Date.now();
-          gaRaw = await transcribeWithAbair(combinedAac, `rnag_hls_${batch[0].seq}.aac`, "audio/aac");
+          gaRaw = await transcribeWithAbair(combinedAac, `rnag_hls_${batch[0].seq}.aac`, "audio/aac", batchDeadlineSignal);
           abairMs = Date.now() - tAbair;
           batch[0]._cachedGa = gaRaw;
         }
@@ -1514,9 +1905,12 @@ async function runPublisher() {
         }
         try {
           const tTr = Date.now();
-          tr = await translateIrish(gaRaw);
+          tr = await translateIrish(gaRaw, batchDeadlineSignal);
           trMs = Date.now() - tTr;
         } catch (trErr) {
+          if (trErr?.isSpendCap || trErr?.isBudgetCap) {
+            throw trErr;
+          }
           console.warn(`Segment #${batch[0].seq}: Gemini translation failed (${trErr?.message || trErr}) — publishing Irish transcript without English.`);
         }
         if (epochAtStart !== sessionEpoch || !running) {
@@ -1531,6 +1925,9 @@ async function runPublisher() {
       } catch (segErr) {
         if (segErr?.source === "abair" && (segErr?.isQuotaError || isAbairQuotaOrAuthError(segErr?.httpStatus, segErr?.message))) {
           entry.kind = "quota";
+          entry.error = segErr;
+        } else if (segErr?.source === "gemini" && (segErr?.isSpendCap || segErr?.isBudgetCap)) {
+          entry.kind = "gemini_cap";
           entry.error = segErr;
         } else {
           entry.kind = "error";
@@ -1603,12 +2000,25 @@ async function runPublisher() {
         continue;
       }
 
+      if (entry.kind === "gemini_cap") {
+        const isBudget = Boolean(entry.error?.isBudgetCap);
+        geminiPausedUntilMs = isBudget ? computeAbairResetUtcMs(null) : Date.now() + 3600000;
+        geminiPauseReason = isBudget
+          ? "Subtitles paused — daily Gemini budget limit reached (resets Midnight UTC)"
+          : "Subtitles paused — Gemini monthly spend cap reached";
+        childUrl = "";
+        resetSessionQueues();
+        console.warn(
+          `${geminiPauseReason} — pausing RTÉ/Gemini/ABAIR until ${new Date(geminiPausedUntilMs).toISOString()}`
+        );
+        await publishNow(geminiPauseReason, false);
+        continue;
+      }
+
       if (entry.kind === "error") {
         console.warn(`Segment #${entry.batch[0].seq} skipped after error: ${entry.error?.message || "unknown"}`);
         if (entry.error?.source === "gemini" && entry.error?.isRateLimit && publishedSegments.length === 0) {
-          const msg = entry.error?.isSpendCap
-            ? "Subtitles paused — Gemini monthly spend cap reached"
-            : "Subtitles delayed (Gemini rate limit) — retrying...";
+          const msg = "Subtitles delayed (Gemini rate limit) — retrying...";
           await publishNow(msg, false);
         }
         continue;
@@ -1779,10 +2189,11 @@ async function runPublisher() {
             );
             childUrl = "";
             resetSessionQueues();
+            await closeYamnetIfLoaded();
             pausedIdleCleared = true;
           }
         }
-        await new Promise((r) => setTimeout(r, inFlight.size > 0 ? 350 : 1500));
+        await sleepAbortable(inFlight.size > 0 ? 350 : 1500);
         continue;
       }
 
@@ -1805,9 +2216,24 @@ async function runPublisher() {
         }
       }
 
-      // Gate BEFORE connecting to RTÉ so an exhausted ABAIR daily quota makes 0 RTÉ, 0 Gemini, and 0 ABAIR calls until Midnight UTC
+      // Gate BEFORE connecting to RTÉ so an exhausted ABAIR or Gemini budget makes 0 RTÉ/API calls
       if (!DRY_RUN) {
         const nowMs = Date.now();
+        if (geminiPausedUntilMs > 0 && nowMs < geminiPausedUntilMs) {
+          if (childUrl) {
+            childUrl = "";
+            resetSessionQueues();
+          }
+          if (geminiPauseReason && lastPublishedStatusMsg !== geminiPauseReason) {
+            await publishNow(geminiPauseReason, false);
+          }
+          await sleepAbortable(3000);
+          continue;
+        }
+        if (geminiPausedUntilMs > 0 && nowMs >= geminiPausedUntilMs) {
+          geminiPausedUntilMs = 0;
+          geminiPauseReason = "";
+        }
         if (abairQuotaExhaustedUntilMs > 0 && nowMs < abairQuotaExhaustedUntilMs) {
           if (childUrl) {
             childUrl = "";
@@ -1817,7 +2243,7 @@ async function runPublisher() {
           if (lastPublishedStatusMsg !== exhaustedMsg) {
             await publishNow(exhaustedMsg, false);
           }
-          await new Promise((r) => setTimeout(r, 3000));
+          await sleepAbortable(3000);
           continue;
         }
         if (!cachedAbairQuota || (abairQuotaExhaustedUntilMs > 0 && nowMs >= abairQuotaExhaustedUntilMs)) {
@@ -1841,7 +2267,7 @@ async function runPublisher() {
             );
             await publishNow(exhaustedMsg, false);
           }
-          await new Promise((r) => setTimeout(r, 3000));
+          await sleepAbortable(3000);
           continue;
         }
         abairQuotaExhaustedUntilMs = 0;
@@ -1857,6 +2283,7 @@ async function runPublisher() {
         lastProcessedSeq = -1;
         sessionHasPublished = false;
         consecutiveErrors = 0;
+        segFetchErrors = 0;
         sessionClock = { knownStartBySeq: new Map(), lastSeq: -1, lastEndUtcMs: NaN };
         adTracker.reset();
         resetSessionQueues();
@@ -1868,7 +2295,7 @@ async function runPublisher() {
       if (lastPlaylistPollMs === 0 || Date.now() - lastPlaylistPollMs >= POLL_INTERVAL_MS) {
         await pollChildPlaylistIntoQueue(false);
         if (!childUrl) {
-          await new Promise((r) => setTimeout(r, 2000));
+          await sleepAbortable(2000);
           continue;
         }
       }
@@ -1881,6 +2308,16 @@ async function runPublisher() {
       while (!hasPendingHalted && audioQueue.length > 0 && inFlight.size < MAX_CONCURRENT_BATCHES && running) {
         const segItem = audioQueue.shift();
         if (!segItem) break;
+        // Guard against pairing non-contiguous segments across gaps/trims when HLS_PAIR_SEGMENTS=2
+        if (pendingPair.length > 0 && segItem.seq !== pendingPair[pendingPair.length - 1].seq + 1) {
+          const orphanBatch = pendingPair.splice(0);
+          launchBatchWorker(orphanBatch, sessionEpoch);
+          processedAny = true;
+          if (inFlight.size >= MAX_CONCURRENT_BATCHES) {
+            audioQueue.unshift(segItem);
+            break;
+          }
+        }
         pendingPair.push(segItem);
         if (pendingPair.length < HLS_PAIR_SEGMENTS) continue;
         const batch = pendingPair.splice(0, HLS_PAIR_SEGMENTS);
@@ -1892,6 +2329,7 @@ async function runPublisher() {
         processedAny = true;
       }
     } catch (err) {
+      if (!running || shutdownController.signal.aborted) break;
       consecutiveErrors++;
       if (consecutiveErrors >= 3) {
         console.warn(`Publisher loop warning (${consecutiveErrors}/3, resetting session):`, err.message);
@@ -1901,15 +2339,16 @@ async function runPublisher() {
       } else {
         console.warn(`Publisher loop warning (retry ${consecutiveErrors}/3 on same session):`, err.message);
       }
-      await new Promise((r) => setTimeout(r, 2500));
+      await sleepAbortable(2500);
       continue;
     }
 
     const elapsedMs = Date.now() - iterStartMs;
     const targetTickMs = inFlight.size > 0 || processedAny ? 250 : POLL_INTERVAL_MS;
     const sleepMs = Math.max(100, targetTickMs - elapsedMs);
-    await new Promise((r) => setTimeout(r, sleepMs));
+    await sleepAbortable(sleepMs);
   }
+  await closeYamnetIfLoaded();
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

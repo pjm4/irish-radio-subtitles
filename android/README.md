@@ -8,25 +8,27 @@ See the [end-to-end system architecture diagram](../README.md#architecture--secu
 
 - **Direct Audio Streaming (`memhls://`)**: Streams `https://www.rte.ie/manifests/rnag.m3u8` directly from RTÉ into an in-memory rolling HLS ring buffer (~184s total: 2-minute scrub-back behind the 38s live-edge offset + ~26s cushion, ~3.0 MB RAM) backed by a foreground `MediaSession` service (`RadioPlaybackService`) for uninterrupted Android 14/15 background playback, media notifications, and Bluetooth/lock-screen controls. Audio is never written to disk and is cleared immediately on Stop or exit.
 - **Frame-Exact Subtitle Sync (`±23ms`)**: Indexes 64-bit FNV-1a ADTS 4-frame audio fingerprints across buffered segments and locks onto publisher fingerprints in `live_hls_subtitles.json` (falling back off-main-thread to 50 ms PCM envelope ZNCC matching via `AudioEnvelopeMatcher` across independent Triton encoder pools), staying synced across pre-roll ads, CDN edge switches, and pauses up to 2 minutes.
-- **Pre-Roll Ad Expiration**: Parses Triton Digital ID3v2 metadata (`cue_id`/`ad_id`, `TLEN`, `PRIV` PTS) to expire pre-roll ads accurately even when upstream playlists leave stale `Advertisement` tags on live segments.
+- **Pre-Roll Ad Expiration & Read-Only Lookup**: Parses Triton Digital ID3v2 metadata (`cue_id`/`ad_id`, `TLEN`, `PRIV` PTS) to expire pre-roll ads accurately even when upstream playlists leave stale `Advertisement` tags on live segments, and looks up server-cached Irish pre-roll ad subtitles read-only via `/api/ads/lookup` (zero audio is ever uploaded from the device).
 - **Word Inspector**: Tap any Irish word to strip initial mutations (*Séimhiú*, *Urú*, `t-`, `n-`, `d'`), show a contextual English meaning via your backend, and open Teanglann.ie, Grammar, or Foclóir.ie.
 
 ## Configuration (`local.properties` -> `BuildConfig`)
 
-All backend URLs and optional self-hosted credentials are read at build time from `android/local.properties` (gitignored), Gradle properties (`-P...`), or environment variables — never hardcoded in source control.
+All backend URLs and optional self-hosted credentials are read at build time from Gradle properties (`-P...`), environment variables, or `android/local.properties` (gitignored, precedence `-P` > env > `local.properties`) — never hardcoded in source control.
 
 Copy the keys you need from [`local.properties.example`](local.properties.example) into `android/local.properties`:
 
 ```properties
 sdk.dir=/path/to/Android/Sdk
 CLOIS_SUBTITLES_URL=http://10.0.2.2:3456/data/live_hls_subtitles.json
+# Optional (when subtitles are served from a separate CDN/R2 domain):
+# CLOIS_API_BASE_URL=https://api.yourdomain.com
 # Optional (R2 + custom presence worker only):
 # CLOIS_PRESENCE_URL=https://presence.yourdomain.com/ping
 # Optional (personal/self-hosted builds only — leave blank for public APKs):
 # CLOIS_APP_SECRET=
 ```
 
-If omitted, `CLOIS_SUBTITLES_URL` defaults to `http://10.0.2.2:3456/data/live_hls_subtitles.json` in `debug` builds and `""` in `release` builds (set an `https://` `CLOIS_SUBTITLES_URL` in `android/local.properties`, Gradle `-P` properties, or environment variables when building a release). `CLOIS_STREAM_URL` defaults to `https://www.rte.ie/manifests/rnag.m3u8`.
+If omitted, `CLOIS_SUBTITLES_URL` defaults to `http://10.0.2.2:3456/data/live_hls_subtitles.json` in `debug` builds and `""` in `release` builds. Signed release builds (or `-PCLOIS_REQUIRE_RELEASE_URL=true`) fail fast unless `CLOIS_SUBTITLES_URL` is a valid `https://` URL. `CLOIS_STREAM_URL` defaults to `https://www.rte.ie/manifests/rnag.m3u8`.
 
 ## Building & Running
 

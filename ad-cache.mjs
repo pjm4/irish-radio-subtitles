@@ -1,17 +1,26 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomicSync as writeFileAtomic } from "./lib/atomic-fs.mjs";
 
 const ADTS_SAMPLE_RATES = [
   96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350,
 ];
+const ALLOWED_BROADCAST_ADTS_RATES = new Set([32000, 44100, 48000]);
 const FNV64_OFFSET = 0xcbf29ce484222325n;
 const FNV64_PRIME = 0x100000001b3n;
 const FNV64_MASK = 0xffffffffffffffffn;
-const FRAMES_PER_SLICE = 430; // ~9.98458s at 44.1 kHz (matches Triton HLS segment duration)
-const MIN_TRAILING_SLICE_FRAMES = 130; // ~3.0s — merge shorter tails into previous slice
+const SLICE_TARGET_SEC = 10;
+const MIN_TRAILING_SLICE_SEC = 3;
 const MAX_AD_CACHE_ENTRIES = 80;
+const MAX_LOOKUP_CANDIDATES = 20;
+const MAX_AD_ID_ALIASES = 12;
 const CONSENSUS_TOLERANCE_MS = 80;
+
+function framesForSeconds(sec, sampleRate) {
+  const sr = ALLOWED_BROADCAST_ADTS_RATES.has(sampleRate) ? sampleRate : 44100;
+  return Math.max(1, Math.round((sec * sr) / 1024));
+}
 
 export function stripLeadingId3(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 10) return buf;
@@ -38,7 +47,7 @@ export function parseAdtsFrames(rawBuf) {
   const buf = stripLeadingId3(rawBuf);
   const frames = [];
   let pos = 0;
-  let sampleRate = 44100;
+  let lockedSampleRate = 0;
 
   while (pos + 7 <= buf.length) {
     // Skip any embedded ID3v2 tags between concatenated HLS segments
@@ -60,7 +69,8 @@ export function parseAdtsFrames(rawBuf) {
       }
     }
 
-    if (buf[pos] === 0xff && (buf[pos + 1] & 0xf0) === 0xf0) {
+    // Require 12-bit ADTS syncword (0xFFF) AND layer bits === 00 (rejects MP3 0xFF 0xFB)
+    if (buf[pos] === 0xff && (buf[pos + 1] & 0xf6) === 0xf0) {
       const protectionAbsent = buf[pos + 1] & 0x01;
       const headerLen = protectionAbsent ? 7 : 9;
       const srIdx = (buf[pos + 2] >> 2) & 0x0f;
@@ -69,11 +79,21 @@ export function parseAdtsFrames(rawBuf) {
         ((buf[pos + 3] & 0x03) << 11) |
         (buf[pos + 4] << 3) |
         ((buf[pos + 5] >> 5) & 0x07);
-      if (!sr || frameLen <= headerLen || pos + frameLen > buf.length) {
+      if (
+        !sr ||
+        !ALLOWED_BROADCAST_ADTS_RATES.has(sr) ||
+        frameLen <= headerLen ||
+        pos + frameLen > buf.length
+      ) {
         pos++;
         continue;
       }
-      sampleRate = sr;
+      if (lockedSampleRate === 0) {
+        lockedSampleRate = sr;
+      } else if (sr !== lockedSampleRate) {
+        pos++;
+        continue;
+      }
       frames.push({
         frameStart: pos,
         payloadStart: pos + headerLen,
@@ -85,6 +105,7 @@ export function parseAdtsFrames(rawBuf) {
     }
   }
 
+  const sampleRate = lockedSampleRate || 44100;
   const durationMs = frames.length > 0 ? Math.round((frames.length * 1024 * 1000) / sampleRate) : 0;
   return { buf, frames, sampleRate, durationMs };
 }
@@ -130,8 +151,9 @@ export function extractAdFingerprints(buf, frames, sampleRate = 44100) {
   const used = new Set();
   const targets = [0.15, 0.38, 0.62, 0.85];
 
-  for (let winStart = 0; winStart < frames.length; winStart += FRAMES_PER_SLICE) {
-    const winEnd = Math.min(frames.length, winStart + FRAMES_PER_SLICE);
+  const framesPerSlice = framesForSeconds(SLICE_TARGET_SEC, sampleRate);
+  for (let winStart = 0; winStart < frames.length; winStart += framesPerSlice) {
+    const winEnd = Math.min(frames.length, winStart + framesPerSlice);
     const winLen = winEnd - winStart;
     if (winLen < 4) break;
     const maxLocalStart = winLen - 4;
@@ -175,12 +197,14 @@ export function indexAdtsHashes(buf, frames, sampleRate = 44100) {
 
 export function sliceAdtsIntoChunks(buf, frames, sampleRate = 44100) {
   if (frames.length === 0) return [];
+  const framesPerSlice = framesForSeconds(SLICE_TARGET_SEC, sampleRate);
+  const minTrailingFrames = framesForSeconds(MIN_TRAILING_SLICE_SEC, sampleRate);
   const ranges = [];
   let start = 0;
   while (start < frames.length) {
-    let end = Math.min(frames.length, start + FRAMES_PER_SLICE);
+    let end = Math.min(frames.length, start + framesPerSlice);
     const remaining = frames.length - end;
-    if (remaining > 0 && remaining < MIN_TRAILING_SLICE_FRAMES) {
+    if (remaining > 0 && remaining < minTrailingFrames) {
       end = frames.length;
     }
     ranges.push([start, end]);
@@ -259,13 +283,6 @@ export function resolveAdCachePath(fallbackDataDir) {
   return path.join(fallbackDataDir, "ad_subtitles_cache.json");
 }
 
-function writeFileAtomic(filePath, content) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}`;
-  fs.writeFileSync(tmpPath, content, "utf8");
-  fs.renameSync(tmpPath, filePath);
-}
-
 export function createAdSubtitleCache(cachePath) {
   let entries = [];
   let dirty = false;
@@ -292,13 +309,14 @@ export function createAdSubtitleCache(cachePath) {
       clearTimeout(flushTimer);
       flushTimer = null;
     }
-    dirty = false;
     try {
       writeFileAtomic(
         cachePath,
         JSON.stringify({ version: 1, updatedAtMs: Date.now(), entries }, null, 2)
       );
+      dirty = false;
     } catch (err) {
+      dirty = true;
       console.warn(`Ad subtitle cache save error (${cachePath}):`, err.message);
     }
   };
@@ -354,13 +372,15 @@ export function createAdSubtitleCache(cachePath) {
       sortRecent(sameAdId);
       sortRecent(others);
 
-      // Always return exact (adId, tlen) matches first, then same-adId variants, plus up to 12
-      // recent entries so re-campaigned identical audio still resolves on a single lookup.
-      const combined = [...exact, ...sameAdId];
+      // Always return exact (adId, tlen) matches first, then same-adId variants, plus recent
+      // entries so re-campaigned identical audio resolves on a single lookup, capped at MAX_LOOKUP_CANDIDATES.
+      const combined = [...exact, ...sameAdId].slice(0, MAX_LOOKUP_CANDIDATES);
       const maxFallback = combined.length > 0 ? 6 : 16;
+      let addedFallback = 0;
       for (const o of others) {
-        if (combined.length >= exact.length + sameAdId.length + maxFallback) break;
+        if (addedFallback >= maxFallback || combined.length >= MAX_LOOKUP_CANDIDATES) break;
         combined.push(o);
+        addedFallback++;
       }
       return combined;
     },
@@ -376,8 +396,8 @@ export function createAdSubtitleCache(cachePath) {
           hit.entry.adIds = hit.entry.adId ? [hit.entry.adId] : [];
         }
         hit.entry.adIds.push(cleanAlias);
-        if (hit.entry.adIds.length > 12) {
-          hit.entry.adIds = hit.entry.adIds.slice(-12);
+        if (hit.entry.adIds.length > MAX_AD_ID_ALIASES) {
+          hit.entry.adIds = hit.entry.adIds.slice(-MAX_AD_ID_ALIASES);
         }
       }
       scheduleFlush();
@@ -394,8 +414,8 @@ export function createAdSubtitleCache(cachePath) {
           target.adIds = target.adId ? [target.adId] : [];
         }
         target.adIds.push(cleanAlias);
-        if (target.adIds.length > 12) {
-          target.adIds = target.adIds.slice(-12);
+        if (target.adIds.length > MAX_AD_ID_ALIASES) {
+          target.adIds = target.adIds.slice(-MAX_AD_ID_ALIASES);
         }
       }
       scheduleFlush();
@@ -408,7 +428,7 @@ export function createAdSubtitleCache(cachePath) {
         .update(JSON.stringify(rawEntry.fingerprints || []))
         .digest("hex")
         .slice(0, 10);
-      const cleanAdId = String(rawEntry.adId || "").trim();
+      const cleanAdId = String(rawEntry.adId || "").trim().slice(0, 200);
       const tlenMs = Math.round(Number(rawEntry.tlenMs) || Number(rawEntry.durationMs) || 0);
       const cacheKey = rawEntry.cacheKey || `${cleanAdId || "fp"}|${tlenMs}|${fpDigest}`;
       const existingIdx = entries.findIndex((e) => e.cacheKey === cacheKey);
@@ -428,7 +448,7 @@ export function createAdSubtitleCache(cachePath) {
       };
       if (existingIdx >= 0) {
         const prevIds = Array.isArray(entries[existingIdx].adIds) ? entries[existingIdx].adIds : [];
-        entry.adIds = Array.from(new Set([...prevIds, ...entry.adIds]));
+        entry.adIds = Array.from(new Set([...prevIds, ...entry.adIds])).slice(-MAX_AD_ID_ALIASES);
         entries[existingIdx] = entry;
       } else {
         entries.push(entry);

@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -12,44 +16,108 @@ jobs:
   backend-and-web:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
-      - name: Syntax check Node scripts
+      - name: Syntax check Node and web scripts
         run: |
+          node --check lib/atomic-fs.mjs
+          node --check lib/build-info.mjs
           node --check server.mjs
           node --check ad-cache.mjs
           node --check publisher/hls-publisher.mjs
           node --check publisher/yamnet/yamnet-gate.mjs
           node --check publisher/yamnet/download-model.mjs
+          node --check publisher/yamnet/shadow-bench.mjs
           node --check cloudflare-worker/presence-worker.js
-      - name: Syntax check web inline JS
+          node --check public/app.js
+          node --check tests/security.test.mjs
+          node --check tests/unit.test.mjs
+      - name: ESLint (no-undef) across Node, Worker, and web JS
         run: |
-          node -e "const fs=require('fs');const m=fs.readFileSync('public/index.html','utf8').match(/<script>([\s\S]*?)<\/script>/);if(!m)throw new Error('No script tag');new Function(m[1]);console.log('index.html JS OK');"
-      - name: Run Node tests
+          npx --yes eslint@10 --config .github/eslint.config.mjs \
+            lib/atomic-fs.mjs \
+            lib/build-info.mjs \
+            server.mjs \
+            ad-cache.mjs \
+            publisher/hls-publisher.mjs \
+            publisher/yamnet/yamnet-gate.mjs \
+            publisher/yamnet/download-model.mjs \
+            publisher/yamnet/shadow-bench.mjs \
+            cloudflare-worker/presence-worker.js \
+            public/app.js \
+            tests/security.test.mjs \
+            tests/unit.test.mjs
+      - name: ShellCheck container entrypoint
+        run: shellcheck docker-entrypoint.sh
+      - name: Audit optional YAMNet npm dependencies
+        run: npm audit --prefix publisher/yamnet --omit=dev --audit-level=high
+      - name: Run Node security and unit tests
         run: node --test tests/*.test.mjs
 
   rust-aac-decoder:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Check pure-Rust Symphonia AAC decoder
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
+        with:
+          tool: cargo-audit
+      - name: Format, lint, test, build, and audit pure-Rust Symphonia AAC decoder
         working-directory: publisher/yamnet/aac-dec
-        run: cargo check --release --locked
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+          cargo check --release --locked
+          cargo audit
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build Docker image and verify licenses, decoder binary, and /healthz boot
+        run: |
+          docker build -t clois-gaeilge:ci .
+          docker run --rm --entrypoint sh clois-gaeilge:ci -c \
+            'test -s /app/LICENSE && test -s /app/NOTICE && test -s /app/LICENSES/OFL-1.1.txt && test -s /app/LICENSES/MPL-2.0.txt && clois-aac-dec --version'
+          docker run -d --name clois-smoke -p 127.0.0.1:3456:3456 clois-gaeilge:ci
+          trap 'docker rm -f clois-smoke >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:3456/healthz | grep -q '"ok":true'; then
+              echo "Docker /healthz OK"
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs clois-smoke
+          exit 1
 
   android:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "21"
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Run Android unit tests and release assemble
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - name: Run Android unit tests, lint, release APK and AAB build
         working-directory: android
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest :app:assembleRelease
+          ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease :app:bundleRelease
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Scan git history for leaked secrets
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

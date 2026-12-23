@@ -18,9 +18,11 @@ val localProperties = Properties().apply {
 }
 
 fun localConfig(key: String, default: String = ""): String {
-    val raw = localProperties.getProperty(key)
-        ?: providers.gradleProperty(key).orNull
+    // Give explicit CLI -P Gradle properties and CI/env vars precedence over local.properties
+    // so release builds on a dev machine cannot be silently overridden by local dev settings.
+    val raw = providers.gradleProperty(key).orNull
         ?: System.getenv(key)
+        ?: localProperties.getProperty(key)
         ?: default
     return raw.trim()
 }
@@ -34,38 +36,19 @@ fun buildConfigString(value: String): String {
     return "\"$escaped\""
 }
 
-val appBuildTimestamp: String = DateTimeFormatter.ofPattern("yyyyMMdd.HHmm'Z'")
-    .withZone(ZoneOffset.UTC)
-    .format(Instant.now())
-
-val appBuildId: String = run {
-    val repoRoot = rootProject.projectDir.parentFile ?: rootProject.projectDir
-    val gitSha = runCatching {
-        val proc = ProcessBuilder("git", "rev-parse", "--short", "HEAD")
-            .directory(repoRoot)
-            .redirectErrorStream(true)
-            .start()
-        val out = proc.inputStream.bufferedReader().readText().trim()
-        if (proc.waitFor() == 0 && Regex("^[0-9a-fA-F]{4,16}$").matches(out)) out else ""
-    }.getOrDefault("")
-    val isDirty = if (gitSha.isNotEmpty()) {
-        runCatching {
-            val proc = ProcessBuilder("git", "status", "--porcelain", "--", "android")
-                .directory(repoRoot)
-                .redirectErrorStream(true)
-                .start()
-            val out = proc.inputStream.bufferedReader().readText().trim()
-            proc.waitFor() == 0 && out.isNotEmpty()
-        }.getOrDefault(false)
-    } else {
-        false
-    }
-    if (gitSha.isNotEmpty()) "$appBuildTimestamp-$gitSha${if (isDirty) "*" else ""}" else appBuildTimestamp
-}
+fun requireHttpsOrBlank(raw: String): String =
+    if (raw.startsWith("https://", ignoreCase = true)) raw else ""
 
 val configuredSubtitlesUrl: String = localConfig("CLOIS_SUBTITLES_URL", "")
+val configuredPresenceUrl: String = localConfig("CLOIS_PRESENCE_URL", "")
+val configuredApiBaseUrl: String = localConfig("CLOIS_API_BASE_URL", "")
+val configuredStreamUrl: String = localConfig(
+    "CLOIS_STREAM_URL",
+    "https://www.rte.ie/manifests/rnag.m3u8",
+)
 val configuredVersionCode: Int = localConfig("CLOIS_VERSION_CODE", "1").toIntOrNull()?.coerceAtLeast(1) ?: 1
 val configuredVersionName: String = localConfig("CLOIS_VERSION_NAME", "0.1.0").ifBlank { "0.1.0" }
+val configuredBuildId: String = localConfig("CLOIS_BUILD_ID", "")
 val releaseStoreFilePath: String = localConfig("CLOIS_RELEASE_STORE_FILE", "")
 val releaseStorePassword: String = localConfig("CLOIS_RELEASE_STORE_PASSWORD", "")
 val releaseKeyAlias: String = localConfig("CLOIS_RELEASE_KEY_ALIAS", "")
@@ -75,6 +58,25 @@ val hasReleaseSigning: Boolean = releaseStoreFilePath.isNotBlank() &&
     releaseStorePassword.isNotBlank() &&
     releaseKeyAlias.isNotBlank() &&
     releaseKeyPassword.isNotBlank()
+
+// Debug builds include timestamp + short git SHA for on-device diagnostics;
+// release builds use a deterministic build ID for reproducible APK/AAB output.
+val debugBuildId: String = run {
+    val ts = DateTimeFormatter.ofPattern("yyyyMMdd.HHmm'Z'")
+        .withZone(ZoneOffset.UTC)
+        .format(Instant.now())
+    val repoRoot = rootProject.projectDir.parentFile ?: rootProject.projectDir
+    val gitSha = runCatching {
+        val proc = ProcessBuilder("git", "rev-parse", "--short", "HEAD")
+            .directory(repoRoot)
+            .redirectErrorStream(true)
+            .start()
+        val out = proc.inputStream.bufferedReader().readText().trim()
+        if (proc.waitFor() == 0 && Regex("^[0-9a-fA-F]{4,16}$").matches(out)) out else ""
+    }.getOrDefault("")
+    if (gitSha.isNotEmpty()) "$ts-$gitSha" else ts
+}
+val releaseBuildId: String = configuredBuildId.ifBlank { "v$configuredVersionName" }
 
 android {
     namespace = "com.cloisgaeilge.radio"
@@ -86,27 +88,6 @@ android {
         targetSdk = 35
         versionCode = configuredVersionCode
         versionName = configuredVersionName
-
-        buildConfigField(
-            "String",
-            "APP_BUILD",
-            buildConfigString(appBuildId)
-        )
-        buildConfigField(
-            "String",
-            "DEFAULT_PRESENCE_URL",
-            buildConfigString(localConfig("CLOIS_PRESENCE_URL", ""))
-        )
-        buildConfigField(
-            "String",
-            "RNAG_HLS_STREAM_URL",
-            buildConfigString(
-                localConfig(
-                    "CLOIS_STREAM_URL",
-                    "https://www.rte.ie/manifests/rnag.m3u8",
-                )
-            )
-        )
     }
 
     signingConfigs {
@@ -122,6 +103,7 @@ android {
 
     buildTypes {
         debug {
+            buildConfigField("String", "APP_BUILD", buildConfigString(debugBuildId))
             buildConfigField(
                 "String",
                 "DEFAULT_SUBTITLES_URL",
@@ -131,6 +113,9 @@ android {
                     }
                 )
             )
+            buildConfigField("String", "DEFAULT_PRESENCE_URL", buildConfigString(configuredPresenceUrl))
+            buildConfigField("String", "DEFAULT_API_BASE_URL", buildConfigString(configuredApiBaseUrl))
+            buildConfigField("String", "RNAG_HLS_STREAM_URL", buildConfigString(configuredStreamUrl))
             buildConfigField(
                 "String",
                 "DEFAULT_APP_SECRET",
@@ -138,20 +123,28 @@ android {
             )
         }
         release {
-            // Release builds enforce strict HTTPS (network_security_config.xml); never default to
-            // cleartext 10.0.2.2. Set an https:// CLOIS_SUBTITLES_URL at build time for releases.
-            val releaseSubtitlesUrl = when {
-                configuredSubtitlesUrl.startsWith("https://", ignoreCase = true) -> configuredSubtitlesUrl
-                configuredSubtitlesUrl.isBlank() -> ""
-                else -> ""
+            // Release builds enforce strict HTTPS (network_security_config.xml); never embed
+            // cleartext endpoints in release BuildConfig.
+            val releaseSubtitlesUrl = requireHttpsOrBlank(configuredSubtitlesUrl)
+            val releasePresenceUrl = requireHttpsOrBlank(configuredPresenceUrl)
+            val releaseApiBaseUrl = requireHttpsOrBlank(configuredApiBaseUrl).trimEnd('/')
+            val releaseStreamUrl = requireHttpsOrBlank(configuredStreamUrl)
+                .ifBlank { "https://www.rte.ie/manifests/rnag.m3u8" }
+            val requireReleaseUrl = hasReleaseSigning ||
+                localConfig("CLOIS_REQUIRE_RELEASE_URL", "false").equals("true", ignoreCase = true)
+            if (requireReleaseUrl && releaseSubtitlesUrl.isBlank()) {
+                throw GradleException(
+                    "Release signing/publishing requires an https:// CLOIS_SUBTITLES_URL " +
+                        "(pass -PCLOIS_SUBTITLES_URL=https://... or set it in env / local.properties)."
+                )
             }
             val allowReleaseSecrets =
                 localConfig("CLOIS_ALLOW_RELEASE_SECRETS", "false").equals("true", ignoreCase = true)
-            buildConfigField(
-                "String",
-                "DEFAULT_SUBTITLES_URL",
-                buildConfigString(releaseSubtitlesUrl)
-            )
+            buildConfigField("String", "APP_BUILD", buildConfigString(releaseBuildId))
+            buildConfigField("String", "DEFAULT_SUBTITLES_URL", buildConfigString(releaseSubtitlesUrl))
+            buildConfigField("String", "DEFAULT_PRESENCE_URL", buildConfigString(releasePresenceUrl))
+            buildConfigField("String", "DEFAULT_API_BASE_URL", buildConfigString(releaseApiBaseUrl))
+            buildConfigField("String", "RNAG_HLS_STREAM_URL", buildConfigString(releaseStreamUrl))
             buildConfigField(
                 "String",
                 "DEFAULT_APP_SECRET",
@@ -197,7 +190,6 @@ dependencies {
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
-    implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.androidx.media3.common)

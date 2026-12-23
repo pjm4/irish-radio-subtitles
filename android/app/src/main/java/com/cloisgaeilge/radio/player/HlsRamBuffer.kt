@@ -21,6 +21,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Instant
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToLong
@@ -29,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -137,7 +139,11 @@ class HlsRamBuffer(
 ) {
     private val maxBufferDurationUs: Long = maxBufferDurationMs * 1_000L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Lock hierarchy (never invert): lifecycleLock -> upstreamLock -> lock
+    private val lifecycleLock = Any()
+    private val upstreamLock = Any()
     private val lock = Object()
+    private val activeHttpConn = AtomicReference<HttpURLConnection?>(null)
 
     private val segments = ArrayDeque<BufferedSegment>()
     private val byLocalSeq = HashMap<Long, BufferedSegment>()
@@ -145,6 +151,7 @@ class HlsRamBuffer(
     private val calibratedOffsetByRun = HashMap<Long, SessionCalibration>()
     private val lastAdtsHitElapsedByRun = HashMap<Long, Long>()
     private var lastCalibrationStatus: CalibrationStatus = CalibrationStatus()
+    @Volatile
     private var envelopeCalJob: Job? = null
     private var lastEnvelopeAttemptElapsedMs: Long = 0L
     private var lastLoggedCalibrationKey: String = ""
@@ -165,6 +172,8 @@ class HlsRamBuffer(
 
     @Volatile
     private var lastNonAdEndElapsedMs: Long = 0L
+
+    @Volatile
     private var lastFetchError: String? = null
 
     private var pollJob: Job? = null
@@ -190,23 +199,45 @@ class HlsRamBuffer(
     private var activeUpstreamAdMaxSegs: Int = 4
     private var hasSeenSegmentInSession: Boolean = false
     private val expiredUpstreamAdKeys = HashSet<String>()
+    @Volatile
     private var sessionDiscontinuityPending: Boolean = false
+    @Volatile
     private var trimToLiveEdgeOnNextBatch: Boolean = false
     private var initialBatchReady: Boolean = false
     private var awaitingFreshBatch: Boolean = false
 
     val dataSourceFactory: DataSource.Factory = DataSource.Factory { RamHlsDataSource() }
 
+    private fun abortActiveHttpConnection() {
+        runCatching { activeHttpConn.getAndSet(null)?.disconnect() }
+    }
+
     fun startFresh(streamUrl: String) {
-        stopAndClear()
-        masterUrl = streamUrl
-        active = true
-        ingesting = true
-        lastFetchError = null
-        startPoller()
+        synchronized(lifecycleLock) {
+            stopAndClearLocked()
+            masterUrl = streamUrl
+            active = true
+            ingesting = true
+            lastFetchError = null
+            startPollerLocked()
+        }
     }
 
     fun pauseIngestion() {
+        synchronized(lifecycleLock) {
+            pauseIngestionLocked()
+        }
+    }
+
+    private fun pauseIngestionFromPoller(expectedGen: Long) {
+        synchronized(lifecycleLock) {
+            if (pollerGeneration.get() != expectedGen) return
+            pauseBufferCapped = true
+            pauseIngestionLocked()
+        }
+    }
+
+    private fun pauseIngestionLocked() {
         pollerGeneration.incrementAndGet()
         ingesting = false
         pausedBuffering = false
@@ -217,12 +248,13 @@ class HlsRamBuffer(
         }
         pollJob?.cancel()
         pollJob = null
+        abortActiveHttpConnection()
         envelopeCalJob?.cancel()
         envelopeCalJob = null
-        lastEnvelopeAttemptElapsedMs = 0L
-        lastLoggedCalibrationKey = ""
         trimToLiveEdgeOnNextBatch = false
         synchronized(lock) {
+            lastEnvelopeAttemptElapsedMs = 0L
+            lastLoggedCalibrationKey = ""
             awaitingFreshBatch = false
             lock.notifyAll()
         }
@@ -235,38 +267,42 @@ class HlsRamBuffer(
      * paused position.
      */
     fun enterPausedBuffering(anchorUtcMs: Long) {
-        if (!active || !hasBufferedAudio()) {
-            pauseIngestion()
-            return
-        }
-        pausedBuffering = true
-        pauseAnchorUtcMs = anchorUtcMs
-        pauseBufferCapped = false
-        if (pauseBufferStartedElapsedMs == 0L) {
-            pauseBufferStartedElapsedMs = SystemClock.elapsedRealtime()
-        }
-        val alreadyAtLimit = synchronized(lock) { shouldStopPausedBufferingLocked() }
-        if (alreadyAtLimit) {
-            pauseBufferCapped = true
-            pauseIngestion()
-            return
-        }
-        ingesting = true
-        if (pollJob == null || pollJob?.isActive != true) {
-            startPoller()
+        synchronized(lifecycleLock) {
+            if (!active || !hasBufferedAudio()) {
+                pauseIngestionLocked()
+                return
+            }
+            pausedBuffering = true
+            pauseAnchorUtcMs = anchorUtcMs
+            pauseBufferCapped = false
+            if (pauseBufferStartedElapsedMs == 0L) {
+                pauseBufferStartedElapsedMs = SystemClock.elapsedRealtime()
+            }
+            val alreadyAtLimit = synchronized(lock) { shouldStopPausedBufferingLocked() }
+            if (alreadyAtLimit) {
+                pauseBufferCapped = true
+                pauseIngestionLocked()
+                return
+            }
+            ingesting = true
+            if (pollJob == null || pollJob?.isActive != true) {
+                startPollerLocked()
+            }
         }
     }
 
     fun exitPausedBuffering() {
-        pausedBuffering = false
-        pauseAnchorUtcMs = 0L
-        pauseBufferStartedElapsedMs = 0L
-        pauseBufferCapped = false
-        pausedAtElapsedMs = 0L
+        synchronized(lifecycleLock) {
+            pausedBuffering = false
+            pauseAnchorUtcMs = 0L
+            pauseBufferStartedElapsedMs = 0L
+            pauseBufferCapped = false
+            pausedAtElapsedMs = 0L
+        }
     }
 
-    fun isPausedBufferingActive(): Boolean {
-        return active && ingesting && pausedBuffering && !pauseBufferCapped && pollJob?.isActive == true
+    fun isPausedBufferingActive(): Boolean = synchronized(lifecycleLock) {
+        active && ingesting && pausedBuffering && !pauseBufferCapped && pollJob?.isActive == true
     }
 
     fun isActivelyIngesting(): Boolean = active && ingesting && !pauseBufferCapped
@@ -303,60 +339,71 @@ class HlsRamBuffer(
     }
 
     fun resumeIngestion(streamUrl: String, waitForFreshBatch: Boolean = false) {
-        if (!active) {
-            startFresh(streamUrl)
-            return
-        }
-        exitPausedBuffering()
-        if (streamUrl.isNotBlank()) {
-            masterUrl = streamUrl
-        }
-        val hasExisting = synchronized(lock) { segments.isNotEmpty() }
-        if (ingesting && pollJob?.isActive == true) {
-            if (waitForFreshBatch && hasExisting) {
-                val (_, bufEnd) = getBufferWindowUtcMs()
-                val estEdge = getEstimatedLiveEdgeUtcMs()
-                if (bufEnd <= 0L || (estEdge - bufEnd) > 12_000L) {
-                    synchronized(lock) {
-                        awaitingFreshBatch = true
+        synchronized(lifecycleLock) {
+            if (!active) {
+                stopAndClearLocked()
+                masterUrl = streamUrl
+                active = true
+                ingesting = true
+                lastFetchError = null
+                startPollerLocked()
+                return
+            }
+            pausedBuffering = false
+            pauseAnchorUtcMs = 0L
+            pauseBufferStartedElapsedMs = 0L
+            pauseBufferCapped = false
+            if (streamUrl.isNotBlank()) {
+                masterUrl = streamUrl
+            }
+            val hasExisting = synchronized(lock) { segments.isNotEmpty() }
+            if (ingesting && pollJob?.isActive == true) {
+                if (waitForFreshBatch && hasExisting) {
+                    val (_, bufEnd) = getBufferWindowUtcMs()
+                    val estEdge = getEstimatedLiveEdgeUtcMs()
+                    if (bufEnd <= 0L || (estEdge - bufEnd) > 12_000L) {
+                        synchronized(lock) {
+                            awaitingFreshBatch = true
+                        }
+                        startPollerLocked()
                     }
-                    startPoller()
                 }
+                return
             }
-            return
-        }
-        val pausedForMs = if (pausedAtElapsedMs > 0L) {
-            SystemClock.elapsedRealtime() - pausedAtElapsedMs
-        } else {
-            Long.MAX_VALUE
-        }
-        pausedAtElapsedMs = 0L
-
-        val canReuseExistingSession =
-            childPlaylistUrl.isNotBlank() &&
-                lastUpstreamSeq >= 0L &&
-                pausedForMs < PAUSE_KEEP_SESSION_MS
-
-        if (!canReuseExistingSession) {
-            // Long pause or expired session: open a fresh Triton session with ground-truth PDT
-            resetUpstreamSessionState(markDiscontinuity = hasExisting)
-            trimToLiveEdgeOnNextBatch = hasExisting && (waitForFreshBatch || pausedForMs >= PAUSE_KEEP_SESSION_MS)
-        } else {
-            trimToLiveEdgeOnNextBatch = false
-        }
-
-        synchronized(lock) {
-            if (hasExisting && !waitForFreshBatch) {
-                initialBatchReady = true
+            val pausedForMs = if (pausedAtElapsedMs > 0L) {
+                SystemClock.elapsedRealtime() - pausedAtElapsedMs
+            } else {
+                Long.MAX_VALUE
             }
-            awaitingFreshBatch = waitForFreshBatch && hasExisting
+            pausedAtElapsedMs = 0L
+
+            val canReuseExistingSession = synchronized(upstreamLock) {
+                childPlaylistUrl.isNotBlank() &&
+                    lastUpstreamSeq >= 0L &&
+                    pausedForMs < PAUSE_KEEP_SESSION_MS
+            }
+
+            if (!canReuseExistingSession) {
+                // Long pause or expired session: open a fresh Triton session with ground-truth PDT
+                resetUpstreamSessionState(markDiscontinuity = hasExisting)
+                trimToLiveEdgeOnNextBatch = hasExisting && (waitForFreshBatch || pausedForMs >= PAUSE_KEEP_SESSION_MS)
+            } else {
+                trimToLiveEdgeOnNextBatch = false
+            }
+
+            synchronized(lock) {
+                if (hasExisting && !waitForFreshBatch) {
+                    initialBatchReady = true
+                }
+                awaitingFreshBatch = waitForFreshBatch && hasExisting
+            }
+            ingesting = true
+            lastFetchError = null
+            startPollerLocked()
         }
-        ingesting = true
-        lastFetchError = null
-        startPoller()
     }
 
-    private fun resetUpstreamAdTracker() {
+    private fun resetUpstreamAdTrackerLocked() {
         activeUpstreamAdKey = ""
         activeUpstreamAdEndPtsMs = null
         activeUpstreamAdSegsSeen = 0
@@ -365,7 +412,7 @@ class HlsRamBuffer(
         expiredUpstreamAdKeys.clear()
     }
 
-    private fun resolveActiveAd(parsed: ParsedAacSegment): Boolean {
+    private fun resolveActiveAd(parsed: ParsedAacSegment): Boolean = synchronized(upstreamLock) {
         val isFirst = !hasSeenSegmentInSession
         hasSeenSegmentInSession = true
         if (!parsed.hasAdTag) {
@@ -374,13 +421,13 @@ class HlsRamBuffer(
                 activeUpstreamAdKey = ""
                 activeUpstreamAdEndPtsMs = null
             }
-            return false
+            return@synchronized false
         }
         val adKey = parsed.adCueId.ifBlank { parsed.adId }.ifBlank { "default_ad" }
         if (expiredUpstreamAdKeys.contains(adKey)) {
-            return false
+            return@synchronized false
         }
-        val durationMs = (parsed.adTlenMs ?: DEFAULT_AD_DURATION_MS).coerceIn(10_000L, 60_000L)
+        val durationMs = (parsed.adTlenMs ?: DEFAULT_AD_DURATION_MS).coerceIn(10_000L, 90_000L)
         val ptsMs = parsed.rawPrivMs
         val segDurMs = (parsed.durationUs / 1_000L).coerceAtLeast(1_000L)
         if (adKey != activeUpstreamAdKey) {
@@ -396,7 +443,7 @@ class HlsRamBuffer(
             } else {
                 null
             }
-            return true
+            return@synchronized true
         }
         activeUpstreamAdSegsSeen++
         val expiredByPts = ptsMs != null &&
@@ -407,24 +454,30 @@ class HlsRamBuffer(
             expiredUpstreamAdKeys.add(adKey)
             activeUpstreamAdKey = ""
             activeUpstreamAdEndPtsMs = null
-            return false
+            return@synchronized false
         }
-        return true
+        true
     }
 
-    private fun resetUpstreamSessionState(markDiscontinuity: Boolean) {
+    private fun resetUpstreamSessionState(markDiscontinuity: Boolean) = synchronized(upstreamLock) {
         childPlaylistUrl = ""
         lastUpstreamSeq = -1L
         knownUpstreamStartBySeq.clear()
         lastUpstreamClockSeq = -1L
         lastUpstreamClockEndUtcMs = Long.MIN_VALUE
-        resetUpstreamAdTracker()
+        resetUpstreamAdTrackerLocked()
         if (markDiscontinuity) {
             sessionDiscontinuityPending = true
         }
     }
 
     fun stopAndClear() {
+        synchronized(lifecycleLock) {
+            stopAndClearLocked()
+        }
+    }
+
+    private fun stopAndClearLocked() {
         pollerGeneration.incrementAndGet()
         active = false
         ingesting = false
@@ -435,21 +488,24 @@ class HlsRamBuffer(
         pauseBufferCapped = false
         pollJob?.cancel()
         pollJob = null
+        abortActiveHttpConnection()
         envelopeCalJob?.cancel()
         envelopeCalJob = null
-        lastEnvelopeAttemptElapsedMs = 0L
-        lastLoggedCalibrationKey = ""
-        childPlaylistUrl = ""
-        currentUpstreamSessionId = 0L
-        lastUpstreamSeq = -1L
-        knownUpstreamStartBySeq.clear()
-        lastUpstreamClockSeq = -1L
-        lastUpstreamClockEndUtcMs = Long.MIN_VALUE
-        resetUpstreamAdTracker()
+        synchronized(upstreamLock) {
+            childPlaylistUrl = ""
+            currentUpstreamSessionId = 0L
+            lastUpstreamSeq = -1L
+            knownUpstreamStartBySeq.clear()
+            lastUpstreamClockSeq = -1L
+            lastUpstreamClockEndUtcMs = Long.MIN_VALUE
+            resetUpstreamAdTrackerLocked()
+        }
         sessionDiscontinuityPending = false
         trimToLiveEdgeOnNextBatch = false
         lastFetchError = null
         synchronized(lock) {
+            lastEnvelopeAttemptElapsedMs = 0L
+            lastLoggedCalibrationKey = ""
             initialBatchReady = false
             awaitingFreshBatch = false
             lastNonAdEndElapsedMs = 0L
@@ -593,13 +649,15 @@ class HlsRamBuffer(
     /**
      * Matches server ad-cache candidates against the dense ADTS 4-frame hash index of a buffered
      * pre-roll ad run, locking exact playback origin within +/-23ms even on mid-ad starts.
+     * Falls back to exact (adId, tlenMs) matching when phone and server hit different Triton
+     * encoder pools whose ADTS bytes differ.
      */
     fun matchAdCandidates(
         cueId: String,
         candidates: List<AdSubtitleEntry>,
     ): MatchedAdSubtitles? = synchronized(lock) {
         if (cueId.isBlank() || candidates.isEmpty()) return null
-        val runSegs = segments.filter { it.isAd && it.adCueId == cueId && it.offsetMsByHash.isNotEmpty() }
+        val runSegs = segments.filter { it.isAd && it.adCueId == cueId }
         if (runSegs.isEmpty()) return null
 
         val runAdId = runSegs.firstNotNullOfOrNull { it.adId.takeIf { id -> id.isNotEmpty() } } ?: ""
@@ -610,6 +668,7 @@ class HlsRamBuffer(
             if (candidate.fingerprints.isEmpty()) continue
             val origins = ArrayList<Long>(candidate.fingerprints.size)
             for (seg in runSegs) {
+                if (seg.offsetMsByHash.isEmpty()) continue
                 val segMediaStartMs = seg.mediaStartUs / 1_000L
                 for (fp in candidate.fingerprints) {
                     val localOffMs = seg.offsetMsByHash[fp.hash64] ?: continue
@@ -619,7 +678,7 @@ class HlsRamBuffer(
             if (origins.isEmpty()) continue
             val (originMediaMs, hits) = findConsensusOffset(origins) ?: continue
             val sameIdAndLen = runAdId.isNotEmpty() &&
-                candidate.adId == runAdId &&
+                candidate.matchesAdId(runAdId) &&
                 (runTlenMs == 0L || candidate.tlenMs == 0L || abs(candidate.tlenMs - runTlenMs) <= 3_500L)
             val qualified = hits >= 2 || (hits == 1 && runSegs.size == 1 && sameIdAndLen)
             if (qualified && (bestMatch == null || hits > bestMatch.hits)) {
@@ -631,7 +690,33 @@ class HlsRamBuffer(
                 )
             }
         }
-        bestMatch
+        if (bestMatch != null) return@synchronized bestMatch
+
+        // Cross-encoder fallback: server-cached Irish ad matched by Triton adId + duration
+        if (runAdId.isNotEmpty()) {
+            val idMatch = candidates.firstOrNull { candidate ->
+                candidate.isIrish &&
+                    candidate.matchesAdId(runAdId) &&
+                    (runTlenMs == 0L || candidate.tlenMs == 0L || abs(candidate.tlenMs - runTlenMs) <= 3_500L)
+            }
+            if (idMatch != null) {
+                val firstSeg = runSegs.first()
+                val effectiveTlen = if (runTlenMs > 0L) runTlenMs else idMatch.durationMs.coerceAtLeast(10_000L)
+                val elapsedIntoFirstMs = when {
+                    firstSeg.startedAtAdBeginning -> 0L
+                    firstSeg.rawPrivMs != null && firstSeg.rawPrivMs in 0L until effectiveTlen -> firstSeg.rawPrivMs
+                    else -> 0L
+                }
+                val originMediaMs = (firstSeg.mediaStartUs / 1_000L - elapsedIntoFirstMs).coerceAtLeast(0L)
+                return@synchronized MatchedAdSubtitles(
+                    cueId = cueId,
+                    entry = idMatch,
+                    adOriginMediaMs = originMediaMs,
+                    hits = 0,
+                )
+            }
+        }
+        null
     }
 
     fun getBufferedAdMediaRangeMs(cueId: String): Pair<Long, Long>? = synchronized(lock) {
@@ -922,8 +1007,12 @@ class HlsRamBuffer(
 
         if (activeRunForEnvelope != null) {
             val targetRunId = activeRunForEnvelope!!
-            envelopeCalJob = scope.launch {
-                runEnvelopeCalibrationAsync(targetRunId, withEnv)
+            synchronized(lifecycleLock) {
+                if (active && envelopeCalJob?.isActive != true) {
+                    envelopeCalJob = scope.launch {
+                        runEnvelopeCalibrationAsync(targetRunId, withEnv)
+                    }
+                }
             }
         }
 
@@ -940,7 +1029,7 @@ class HlsRamBuffer(
         )
     }
 
-    private fun runEnvelopeCalibrationAsync(runId: Long, feedWithEnv: List<SubtitleSegment>) {
+    private suspend fun runEnvelopeCalibrationAsync(runId: Long, feedWithEnv: List<SubtitleSegment>) {
         data class SegSnapshot(
             val localSeq: Long,
             val rawStartUtcMs: Long,
@@ -972,6 +1061,7 @@ class HlsRamBuffer(
         val localEnvSegs = ArrayList<EnvelopeSegment>(snapshots.size)
         var decodedCount = 0
         for (snap in snapshots) {
+            if (!active || !currentCoroutineContext().isActive) return
             val bins = snap.cachedBins ?: run {
                 decodedCount++
                 AudioEnvelopeMatcher.decodeAdtsToLogRmsEnvelope(snap.bytes, snap.id3End)?.also { computed ->
@@ -984,6 +1074,7 @@ class HlsRamBuffer(
                 localEnvSegs.add(EnvelopeSegment(snap.rawStartUtcMs, snap.rawEndUtcMs, bins))
             }
         }
+        if (!active || !currentCoroutineContext().isActive) return
         val decodeMs = SystemClock.elapsedRealtime() - t0
         if (localEnvSegs.size < 2) return
 
@@ -997,6 +1088,7 @@ class HlsRamBuffer(
             pubEnvSegs.add(EnvelopeSegment(pub.startUtcMs, pub.endUtcMs, bins))
         }
         if (pubEnvSegs.size < 2) return
+        if (!active || !currentCoroutineContext().isActive) return
 
         val match = AudioEnvelopeMatcher.correlate(pubEnvSegs, localEnvSegs, CALIBRATION_MAX_OFFSET_MS)
         if (match == null || !match.qualified) {
@@ -1065,10 +1157,10 @@ class HlsRamBuffer(
     }
 
     private fun awaitInitialSegments(timeoutMs: Long = 15_000L): Boolean {
-        val deadline = System.currentTimeMillis() + timeoutMs
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
         synchronized(lock) {
             while (active && ingesting && !initialBatchReady) {
-                val remaining = deadline - System.currentTimeMillis()
+                val remaining = deadline - SystemClock.elapsedRealtime()
                 if (remaining <= 0L) return segments.isNotEmpty()
                 try {
                     lock.wait(minOf(remaining, 250L))
@@ -1082,10 +1174,10 @@ class HlsRamBuffer(
     }
 
     private fun awaitFreshBatch(timeoutMs: Long = 12_000L) {
-        val deadline = System.currentTimeMillis() + timeoutMs
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
         synchronized(lock) {
             while (active && ingesting && awaitingFreshBatch) {
-                val remaining = deadline - System.currentTimeMillis()
+                val remaining = deadline - SystemClock.elapsedRealtime()
                 if (remaining <= 0L) {
                     awaitingFreshBatch = false
                     break
@@ -1136,45 +1228,56 @@ class HlsRamBuffer(
         sb.toString().toByteArray(Charsets.UTF_8)
     }
 
-    private fun startPoller() {
+    private fun startPollerLocked() {
         pollJob?.cancel()
+        abortActiveHttpConnection()
         val myGen = pollerGeneration.incrementAndGet()
         pollJob = scope.launch {
             var consecutiveFailures = 0
             while (isActive && active && ingesting && pollerGeneration.get() == myGen) {
                 if (pausedBuffering && synchronized(lock) { shouldStopPausedBufferingLocked() }) {
-                    pauseBufferCapped = true
-                    pauseIngestion()
+                    pauseIngestionFromPoller(myGen)
                     break
                 }
                 try {
-                    if (childPlaylistUrl.isBlank()) {
+                    val existingChild = synchronized(upstreamLock) { childPlaylistUrl }
+                    if (existingChild.isBlank()) {
                         val resolvedChild = resolveChildPlaylistUrl(masterUrl)
                         if (pollerGeneration.get() != myGen) break
-                        childPlaylistUrl = resolvedChild
-                        currentUpstreamSessionId++
-                        val host = runCatching { URL(childPlaylistUrl).host }.getOrDefault(childPlaylistUrl)
-                        logSyncInfo("Triton session #$currentUpstreamSessionId host=$host")
-                        lastUpstreamSeq = -1L
-                        knownUpstreamStartBySeq.clear()
-                        lastUpstreamClockSeq = -1L
-                        lastUpstreamClockEndUtcMs = Long.MIN_VALUE
-                        resetUpstreamAdTracker()
+                        val newSessionId = synchronized(upstreamLock) {
+                            childPlaylistUrl = resolvedChild
+                            currentUpstreamSessionId++
+                            lastUpstreamSeq = -1L
+                            knownUpstreamStartBySeq.clear()
+                            lastUpstreamClockSeq = -1L
+                            lastUpstreamClockEndUtcMs = Long.MIN_VALUE
+                            resetUpstreamAdTrackerLocked()
+                            currentUpstreamSessionId
+                        }
+                        val host = runCatching { URL(resolvedChild).host }.getOrDefault(resolvedChild)
+                        logSyncInfo("Triton session #$newSessionId host=$host")
                         if (synchronized(lock) { segments.isNotEmpty() }) {
                             sessionDiscontinuityPending = true
                         }
                     }
 
-                    val playlistText = fetchText(childPlaylistUrl)
+                    val (curChildUrl, curSessionId) = synchronized(upstreamLock) {
+                        childPlaylistUrl to currentUpstreamSessionId
+                    }
+                    if (curChildUrl.isBlank()) continue
+                    val playlistText = fetchText(curChildUrl)
                     if (pollerGeneration.get() != myGen) break
-                    val upstreamItems = parseUpstreamMediaPlaylist(playlistText, childPlaylistUrl)
+                    val upstreamItems = synchronized(upstreamLock) {
+                        parseUpstreamMediaPlaylistLocked(playlistText, curChildUrl)
+                    }
                     if (upstreamItems.isNotEmpty()) {
                         val existingEndUtcMs = synchronized(lock) {
                             segments.lastOrNull { !it.isAd }?.endUtcMs
                                 ?: segments.lastOrNull()?.endUtcMs
                                 ?: 0L
                         }
-                        val rawFresh = if (lastUpstreamSeq < 0L) {
+                        val curLastSeq = synchronized(upstreamLock) { lastUpstreamSeq }
+                        val rawFresh = if (curLastSeq < 0L) {
                             if (existingEndUtcMs > 0L) {
                                 val filtered = upstreamItems.filter { it.isAdTitle || it.endUtcMs > existingEndUtcMs - 2_000L }
                                 if (filtered.any { !it.isAdTitle } || upstreamItems.none { !it.isAdTitle }) {
@@ -1187,10 +1290,10 @@ class HlsRamBuffer(
                                 upstreamItems
                             }
                         } else {
-                            if (upstreamItems.first().seq > lastUpstreamSeq + 1L) {
+                            if (upstreamItems.first().seq > curLastSeq + 1L) {
                                 sessionDiscontinuityPending = true
                             }
-                            upstreamItems.filter { it.seq > lastUpstreamSeq }
+                            upstreamItems.filter { it.seq > curLastSeq }
                         }
                         val freshItems = if (trimToLiveEdgeOnNextBatch) {
                             trimToLiveEdgeOnNextBatch = false
@@ -1204,24 +1307,28 @@ class HlsRamBuffer(
                         for (item in freshItems) {
                             if (!isActive || !active || !ingesting || pollerGeneration.get() != myGen) break
                             if (pausedBuffering && synchronized(lock) { shouldStopPausedBufferingLocked(item.durationUs) }) {
-                                pauseBufferCapped = true
-                                pauseIngestion()
+                                pauseIngestionFromPoller(myGen)
                                 hitPauseCap = true
                                 break
                             }
                             val bytes = fetchBytes(item.url)
                             if (pollerGeneration.get() != myGen) break
-                            lastUpstreamSeq = item.seq
-                            if (appendSegment(item, bytes, currentUpstreamSessionId, myGen)) {
+                            synchronized(upstreamLock) {
+                                lastUpstreamSeq = item.seq
+                            }
+                            if (appendSegment(item, bytes, curSessionId, myGen)) {
                                 appendedAny = true
                             }
                         }
                         if (hitPauseCap || pollerGeneration.get() != myGen) break
+                        val (latestSeqAfter, activeAdEmpty) = synchronized(upstreamLock) {
+                            lastUpstreamSeq to activeUpstreamAdKey.isEmpty()
+                        }
                         val alreadyAtUpstreamEdge = freshItems.isEmpty() &&
-                            lastUpstreamSeq >= upstreamItems.last().seq &&
-                            activeUpstreamAdKey.isEmpty() &&
+                            latestSeqAfter >= upstreamItems.last().seq &&
+                            activeAdEmpty &&
                             synchronized(lock) {
-                                segments.lastOrNull { !it.isAd }?.upstreamSessionId == currentUpstreamSessionId
+                                segments.lastOrNull { !it.isAd }?.upstreamSessionId == curSessionId
                             }
                         if (appendedAny || alreadyAtUpstreamEdge) {
                             synchronized(lock) {
@@ -1487,7 +1594,7 @@ class HlsRamBuffer(
         return URL(URL(finalUrl), childLine).toString()
     }
 
-    private fun parseUpstreamMediaPlaylist(text: String, playlistUrl: String): List<UpstreamPlaylistItem> {
+    private fun parseUpstreamMediaPlaylistLocked(text: String, playlistUrl: String): List<UpstreamPlaylistItem> {
         val baseUrl = URL(playlistUrl)
         var mediaSeq = 0L
         var pendingPdtMs = Long.MIN_VALUE
@@ -1662,6 +1769,7 @@ class HlsRamBuffer(
             readTimeout = 10_000
             setRequestProperty("User-Agent", "CloisGaeilgeAndroid/1.0")
         }
+        activeHttpConn.set(conn)
         return try {
             val code = conn.responseCode
             if (code !in 200..299) {
@@ -1671,6 +1779,7 @@ class HlsRamBuffer(
             val body = conn.inputStream.use { String(readBoundedBytes(it, MAX_PLAYLIST_BYTES), Charsets.UTF_8) }
             finalUrl to body
         } finally {
+            activeHttpConn.compareAndSet(conn, null)
             conn.disconnect()
         }
     }
@@ -1683,6 +1792,7 @@ class HlsRamBuffer(
             readTimeout = 12_000
             setRequestProperty("User-Agent", "CloisGaeilgeAndroid/1.0")
         }
+        activeHttpConn.set(conn)
         return try {
             val code = conn.responseCode
             if (code !in 200..299) {
@@ -1690,6 +1800,7 @@ class HlsRamBuffer(
             }
             conn.inputStream.use { readBoundedBytes(it, MAX_SEGMENT_BYTES) }
         } finally {
+            activeHttpConn.compareAndSet(conn, null)
             conn.disconnect()
         }
     }
@@ -1847,21 +1958,26 @@ class HlsRamBuffer(
             var adId = ""
             var adTlenMs: Long? = null
 
-            if (
-                rawBytes.size >= 10 &&
-                rawBytes[0] == 0x49.toByte() &&
-                rawBytes[1] == 0x44.toByte() &&
-                rawBytes[2] == 0x33.toByte()
+            while (
+                id3End + 10 <= rawBytes.size &&
+                rawBytes[id3End] == 0x49.toByte() &&
+                rawBytes[id3End + 1] == 0x44.toByte() &&
+                rawBytes[id3End + 2] == 0x33.toByte()
             ) {
-                val version = rawBytes[3].toInt() and 0xFF
-                val tagSize = ((rawBytes[6].toInt() and 0x7F) shl 21) or
-                    ((rawBytes[7].toInt() and 0x7F) shl 14) or
-                    ((rawBytes[8].toInt() and 0x7F) shl 7) or
-                    (rawBytes[9].toInt() and 0x7F)
-                id3End = minOf(rawBytes.size, 10 + tagSize)
+                val tagStart = id3End
+                val version = rawBytes[tagStart + 3].toInt() and 0xFF
+                val tagSize = ((rawBytes[tagStart + 6].toInt() and 0x7F) shl 21) or
+                    ((rawBytes[tagStart + 7].toInt() and 0x7F) shl 14) or
+                    ((rawBytes[tagStart + 8].toInt() and 0x7F) shl 7) or
+                    (rawBytes[tagStart + 9].toInt() and 0x7F)
+                val nextEnd = minOf(rawBytes.size, tagStart + 10 + tagSize)
+                if (nextEnd <= tagStart + 10) {
+                    id3End = minOf(rawBytes.size, tagStart + 10)
+                    break
+                }
 
-                val needlePos = indexOfBytes(rawBytes, PRIV_OWNER_NEEDLE, start = 10, endExclusive = id3End)
-                if (needlePos >= 0 && needlePos + PRIV_OWNER_NEEDLE.size + 8 <= id3End) {
+                val needlePos = indexOfBytes(rawBytes, PRIV_OWNER_NEEDLE, start = tagStart + 10, endExclusive = nextEnd)
+                if (needlePos >= 0 && needlePos + PRIV_OWNER_NEEDLE.size + 8 <= nextEnd) {
                     privPayloadOffset = needlePos + PRIV_OWNER_NEEDLE.size
                     var pts90k = 0L
                     for (i in 0 until 8) {
@@ -1870,8 +1986,8 @@ class HlsRamBuffer(
                     rawPrivMs = pts90k / 90L
                 }
 
-                var fPos = 10
-                while (fPos + 10 <= id3End) {
+                var fPos = tagStart + 10
+                while (fPos + 10 <= nextEnd) {
                     if (rawBytes[fPos].toInt() == 0) break
                     val frameId = String(rawBytes, fPos, 4, Charsets.ISO_8859_1)
                     val frameSize = if (version >= 4) {
@@ -1886,8 +2002,9 @@ class HlsRamBuffer(
                             (rawBytes[fPos + 7].toInt() and 0xFF)
                     }
                     val dataStart = fPos + 10
+                    // Check frameSize <= nextEnd - dataStart BEFORE addition to prevent signed Int overflow
+                    if (frameSize <= 0 || frameSize > nextEnd - dataStart) break
                     val dataEnd = dataStart + frameSize
-                    if (frameSize <= 0 || dataEnd > id3End) break
 
                     when (frameId) {
                         "TLEN" -> {
@@ -1942,8 +2059,8 @@ class HlsRamBuffer(
                     fPos = dataEnd
                 }
 
-                if (!hasAdTag && id3End > 10) {
-                    val id3Text = String(rawBytes, 0, id3End, Charsets.ISO_8859_1)
+                if (!hasAdTag && nextEnd > tagStart + 10) {
+                    val id3Text = String(rawBytes, tagStart, nextEnd - tagStart, Charsets.ISO_8859_1)
                     if (
                         id3Text.contains("ad_vast") ||
                         ID3_AD_CUE_REGEX.containsMatchIn(id3Text) ||
@@ -1952,6 +2069,7 @@ class HlsRamBuffer(
                         hasAdTag = true
                     }
                 }
+                id3End = nextEnd
             }
 
             val frames = ArrayList<AdtsFrameSpan>(440)
@@ -2088,6 +2206,16 @@ class HlsRamBuffer(
                 return i
             }
             return -1
+        }
+
+        internal fun parseSegmentSummaryForTest(rawBytes: ByteArray): Pair<Int, Int> {
+            val parsed = parseAacSegment(rawBytes, DEFAULT_SEGMENT_US, playlistIsAdTitle = false)
+            return parsed.id3End to parsed.frames.size
+        }
+
+        internal fun hashWindowHexForTest(rawBytes: ByteArray): List<String> {
+            val parsed = parseAacSegment(rawBytes, DEFAULT_SEGMENT_US, playlistIsAdTitle = false)
+            return parsed.offsetMsByHash.keys.map { it.toULong().toString(16).padStart(16, '0') }
         }
 
         private fun findConsensusOffset(deltas: List<Long>): Pair<Long, Int>? {

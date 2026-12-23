@@ -29,21 +29,24 @@ Thank you for helping improve live Irish-language radio subtitles!
 
 ## Checks Before Opening a Pull Request
 
-1. **Node syntax & backend tests:**
+1. **Node & web JS syntax checks and backend tests:**
    ```bash
+   node --check lib/atomic-fs.mjs
+   node --check lib/build-info.mjs
    node --check server.mjs
    node --check ad-cache.mjs
    node --check publisher/hls-publisher.mjs
+   node --check publisher/yamnet/yamnet-gate.mjs
+   node --check publisher/yamnet/download-model.mjs
+   node --check publisher/yamnet/shadow-bench.mjs
+   node --check cloudflare-worker/presence-worker.js
+   node --check public/app.js
    node --test tests/*.test.mjs
    ```
-2. **Inline web JS syntax check:**
-   ```bash
-   node -e "const fs=require('fs');const m=fs.readFileSync('public/index.html','utf8').match(/<script>([\s\S]*?)<\/script>/);new Function(m[1]);"
-   ```
-3. **Android unit tests & build:**
+2. **Android unit tests, lint & build:**
    ```bash
    cd android
-   ./gradlew :app:testDebugUnitTest :app:assembleDebug
+   ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
    ```
 4. **Never commit secrets or local artifacts** (`.env`, `android/local.properties`, keystores, `.mp3`/`.aac` recordings, or generated `public/data/live_hls_subtitles.json`).
 

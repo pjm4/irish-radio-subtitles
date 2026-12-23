@@ -2,7 +2,5 @@
 <resources>
     <style name="Theme.CloisGaeilge" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#0F1415</item>
-        <item name="android:statusBarColor">#0F1415</item>
-        <item name="android:navigationBarColor">#0F1415</item>
     </style>
 </resources>

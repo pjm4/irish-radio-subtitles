@@ -1,7 +1,7 @@
 package com.cloisgaeilge.radio.data
 
-import android.util.Base64
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -139,8 +139,8 @@ class SubtitleRepository {
         appSecret: String = "",
         seq: Long? = null,
         behindMs: Long? = null,
-    ) = withContext(Dispatchers.IO) {
-        if (presencePingUrl.isBlank()) return@withContext
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (presencePingUrl.isBlank()) return@withContext false
         runCatching {
             val sep = if (presencePingUrl.contains("?")) "&" else "?"
             val fullUrl = buildString {
@@ -160,12 +160,13 @@ class SubtitleRepository {
                 appSecret.trim().takeIf { it.isNotEmpty() }?.let { setRequestProperty("X-App-Secret", it) }
             }
             try {
-                conn.responseCode
+                val code = conn.responseCode
                 captureBuildHeaders(conn)
+                code in 200..299
             } finally {
                 conn.disconnect()
             }
-        }
+        }.getOrDefault(false)
     }
 
     /**
@@ -179,8 +180,8 @@ class SubtitleRepository {
         runCatching {
             val conn = (URL(statusUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 6_000
-                readTimeout = 6_000
+                connectTimeout = 12_000
+                readTimeout = 15_000
                 setRequestProperty("Accept", "application/json")
                 appSecret.trim().takeIf { it.isNotEmpty() }?.let { setRequestProperty("X-App-Secret", it) }
             }
@@ -272,43 +273,63 @@ class SubtitleRepository {
                 put("contextGa", contextGa)
                 put("contextEn", contextEn)
             }.toString()
-            val conn = (URL(translateUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 8_000
-                readTimeout = 12_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("Accept", "application/json")
-                appSecret.trim().takeIf { it.isNotEmpty() }?.let { setRequestProperty("X-App-Secret", it) }
-            }
-            try {
-                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-                val code = conn.responseCode
-                captureBuildHeaders(conn)
-                if (code !in 200..299) {
-                    throw IllegalStateException("Word lookup HTTP $code")
+            var lastErr: Exception? = null
+            for (attempt in 0..1) {
+                val conn = (URL(translateUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 10_000
+                    readTimeout = 15_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("Accept", "application/json")
+                    appSecret.trim().takeIf { it.isNotEmpty() }?.let { setRequestProperty("X-App-Secret", it) }
                 }
-                val raw = conn.inputStream.use { readBoundedText(it, MAX_API_JSON_BYTES) }
-                val obj = JSONObject(raw)
-                val result = WordTranslationResult(
-                    meaning = obj.optString("meaning", "").trim(),
-                    lemma = obj.optString("lemma", "").trim(),
-                    partOfSpeech = obj.optString("partOfSpeech", "").trim(),
-                    note = obj.optString("note", "").trim(),
-                )
-                if (result.meaning.isNotBlank()) {
-                    synchronized(wordCache) {
-                        wordCache[cacheKey] = result
-                        if (wordCache.size > 200) {
-                            val oldest = wordCache.keys.firstOrNull()
-                            if (oldest != null) wordCache.remove(oldest)
+                try {
+                    conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                    val code = conn.responseCode
+                    captureBuildHeaders(conn)
+                    if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                        throw AppSecretUnauthorizedException("Unauthorized (check server App Secret)")
+                    }
+                    if ((code == 502 || code == 503) && attempt == 0) {
+                        delay(2_500L)
+                        continue
+                    }
+                    if (code !in 200..299) {
+                        throw IllegalStateException("Word lookup HTTP $code")
+                    }
+                    val raw = conn.inputStream.use { readBoundedText(it, MAX_API_JSON_BYTES) }
+                    val obj = JSONObject(raw)
+                    val result = WordTranslationResult(
+                        meaning = obj.optString("meaning", "").trim(),
+                        lemma = obj.optString("lemma", "").trim(),
+                        partOfSpeech = obj.optString("partOfSpeech", "").trim(),
+                        note = obj.optString("note", "").trim(),
+                    )
+                    if (result.meaning.isNotBlank()) {
+                        synchronized(wordCache) {
+                            wordCache[cacheKey] = result
+                            if (wordCache.size > 200) {
+                                val oldest = wordCache.keys.firstOrNull()
+                                if (oldest != null) wordCache.remove(oldest)
+                            }
                         }
                     }
+                    return@runCatching result
+                } catch (e: AppSecretUnauthorizedException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastErr = e
+                    if (attempt == 0 && e is IOException) {
+                        delay(2_000L)
+                        continue
+                    }
+                    throw e
+                } finally {
+                    conn.disconnect()
                 }
-                result
-            } finally {
-                conn.disconnect()
             }
+            throw (lastErr ?: IllegalStateException("Word lookup failed"))
         }
     }
 
@@ -357,53 +378,6 @@ class SubtitleRepository {
                         }
                     }
                 }
-            } finally {
-                conn.disconnect()
-            }
-        }
-    }
-
-    /**
-     * Submits a complete unseen pre-roll ad's stripped ADTS AAC bytes once to the server so it is
-     * gated, transcribed, translated, and cached centrally for all future sessions (0 repeat tokens).
-     */
-    suspend fun submitAdAudio(
-        submitUrl: String,
-        adId: String,
-        tlenMs: Long,
-        rawAacBytes: ByteArray,
-        appSecret: String = "",
-    ): Result<AdSubtitleEntry> = withContext(Dispatchers.IO) {
-        runCatching {
-            val b64 = Base64.encodeToString(rawAacBytes, Base64.NO_WRAP)
-            val payload = JSONObject().apply {
-                put("adId", adId)
-                put("tlenMs", tlenMs)
-                put("audioBase64", b64)
-            }.toString()
-            val conn = (URL(submitUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 10_000
-                readTimeout = 45_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("Accept", "application/json")
-                appSecret.trim().takeIf { it.isNotEmpty() }?.let { setRequestProperty("X-App-Secret", it) }
-            }
-            try {
-                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-                val code = conn.responseCode
-                captureBuildHeaders(conn)
-                if (code !in 200..299) {
-                    val errBody = readErrorSnippet(conn)
-                    throw IllegalStateException("Ad submit HTTP $code${if (errBody.isNotBlank()) ": $errBody" else ""}")
-                }
-                val raw = conn.inputStream.use { readBoundedText(it, MAX_API_JSON_BYTES) }
-                val root = JSONObject(raw)
-                val entryObj = root.optJSONObject("entry")
-                    ?: throw IllegalStateException("Ad submit response missing entry")
-                parseAdEntryJson(entryObj)
-                    ?: throw IllegalStateException("Invalid ad entry in response")
             } finally {
                 conn.disconnect()
             }
@@ -463,9 +437,19 @@ class SubtitleRepository {
                 }
             }
         }
+        val adIdsArr = obj.optJSONArray("adIds")
+        val adIds = buildList {
+            if (adIdsArr != null) {
+                for (i in 0 until adIdsArr.length()) {
+                    val s = adIdsArr.optString(i, "").trim()
+                    if (s.isNotEmpty()) add(s)
+                }
+            }
+        }
         return AdSubtitleEntry(
             cacheKey = cacheKey,
             adId = obj.optString("adId", "").trim(),
+            adIds = adIds,
             tlenMs = obj.optLong("tlenMs", 0L),
             durationMs = obj.optLong("durationMs", 0L),
             status = obj.optString("status", "non_irish").trim(),

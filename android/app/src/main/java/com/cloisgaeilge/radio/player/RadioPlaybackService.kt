@@ -69,6 +69,13 @@ object RadioPlaybackBridge {
         lastSyncedActive = false
     }
 
+    fun refreshNotificationIfActive() {
+        val currentService = runningService
+        if (isActive && currentService != null && !currentService.isStopping) {
+            currentService.postNotificationUpdate()
+        }
+    }
+
     fun syncService(
         context: Context,
         active: Boolean,
@@ -95,7 +102,7 @@ object RadioPlaybackBridge {
         val appContext = context.applicationContext
         val currentService = runningService
         if (active) {
-            if (currentService != null) {
+            if (currentService != null && !currentService.isStopping) {
                 // Already foregrounded: update session/notification directly in-process without
                 // issuing another startForegroundService() IPC call.
                 currentService.postNotificationUpdate()
@@ -112,7 +119,8 @@ object RadioPlaybackBridge {
                 }
             }
         } else {
-            if (currentService != null) {
+            if (currentService != null && !currentService.isStopping) {
+                startRequested = false
                 currentService.requestStop()
             } else if (!startRequested) {
                 runCatching {
@@ -131,8 +139,13 @@ class RadioPlaybackService : Service() {
     private var mediaSession: MediaSession? = null
     private var isForegroundStarted = false
 
+    @Volatile
+    internal var isStopping: Boolean = false
+        private set
+
     override fun onCreate() {
         super.onCreate()
+        isStopping = false
         RadioPlaybackBridge.runningService = this
         ensureNotificationChannel()
         mediaSession = MediaSession(this, "CloisGaeilgeRadioSession").apply {
@@ -157,10 +170,20 @@ class RadioPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        isStopping = false
         // Android 14/15 requires EVERY startForegroundService() call to be matched with an
         // unconditional startForeground() inside onStartCommand(), even if we immediately stop.
         val notification = buildNotificationAndUpdateSession()
-        promoteToForeground(notification)
+        if (!promoteToForeground(notification)) {
+            stopForegroundAndSelf()
+            return START_NOT_STICKY
+        }
+
+        // If the process/ViewModel callbacks are gone, never remain alive as a zombie FGS.
+        if (RadioPlaybackBridge.onPlay == null && RadioPlaybackBridge.onStop == null) {
+            stopForegroundAndSelf()
+            return START_NOT_STICKY
+        }
 
         when (intent?.action) {
             ACTION_TOGGLE_PLAY_PAUSE -> {
@@ -190,18 +213,19 @@ class RadioPlaybackService : Service() {
 
     internal fun postNotificationUpdate() {
         mainHandler.post {
-            if (!RadioPlaybackBridge.isActive) {
+            if (isStopping || !RadioPlaybackBridge.isActive) {
                 stopForegroundAndSelf()
                 return@post
             }
             if (!isForegroundStarted) return@post
             val notification = buildNotificationAndUpdateSession()
             val nm = getSystemService(NotificationManager::class.java)
-            nm?.notify(NOTIFICATION_ID, notification)
+            runCatching { nm?.notify(NOTIFICATION_ID, notification) }
         }
     }
 
     internal fun requestStop() {
+        isStopping = true
         mainHandler.post {
             stopForegroundAndSelf()
         }
@@ -216,6 +240,7 @@ class RadioPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        isStopping = true
         RadioPlaybackBridge.onServiceDestroyed(this)
         isForegroundStarted = false
         mediaSession?.run {
@@ -228,22 +253,29 @@ class RadioPlaybackService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun promoteToForeground(notification: Notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+    private fun promoteToForeground(notification: Notification): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            isForegroundStarted = true
+            true
+        }.getOrElse {
+            isForegroundStarted = false
+            false
         }
-        isForegroundStarted = true
     }
 
     private fun stopForegroundAndSelf() {
+        isStopping = true
         if (isForegroundStarted) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             isForegroundStarted = false
         }
         stopSelf()
@@ -254,10 +286,10 @@ class RadioPlaybackService : Service() {
         if (nm.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Live Radio Playback",
+            getString(R.string.notif_channel_name),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Keeps live RTÉ Raidió na Gaeltachta audio playing smoothly in the background"
+            description = getString(R.string.notif_channel_desc)
             setShowBadge(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
@@ -272,7 +304,7 @@ class RadioPlaybackService : Service() {
         mediaSession?.let { session ->
             val metadata = MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, "Clois Gaeilge, Feic Gaeilge")
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, getString(R.string.app_brand_title))
                 .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, subtitle)
                 .build()
             session.setMetadata(metadata)
@@ -327,7 +359,7 @@ class RadioPlaybackService : Service() {
         } else {
             android.R.drawable.ic_media_play
         }
-        val toggleLabel = if (playing) "Pause" else "Play"
+        val toggleLabel = if (playing) getString(R.string.notif_action_pause) else getString(R.string.notif_action_play)
         val toggleAction = Notification.Action.Builder(
             Icon.createWithResource(this, toggleIconRes),
             toggleLabel,
@@ -336,12 +368,12 @@ class RadioPlaybackService : Service() {
 
         val stopAction = Notification.Action.Builder(
             Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
-            "Stop",
+            getString(R.string.notif_action_stop),
             stopPending,
         ).build()
 
         val builder = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setSmallIcon(R.drawable.ic_stat_clois)
             .setContentTitle(title)
             .setContentText(subtitle)
             .setContentIntent(contentPending)
