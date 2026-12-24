@@ -114,7 +114,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             0
         };
-    let mut src_channels: u32 = codec_params.channels.as_ref().map_or(0, |c| c.count() as u32);
+    let mut src_channels: u32 = codec_params
+        .channels
+        .as_ref()
+        .map_or(0, |c| c.count() as u32);
     let mut interleaved: Vec<f32> = Vec::new();
 
     loop {
