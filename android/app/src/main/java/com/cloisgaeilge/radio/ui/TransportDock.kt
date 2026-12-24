@@ -74,6 +74,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -274,12 +275,28 @@ internal fun FloatingTransportDock(
                         colors.primary
                     }
                     val inactiveScrubColor = colors.outlineVariant.copy(alpha = if (canScrub) 0.55f else 0.35f)
+                    val targetFraction = if (canScrub) {
+                        (1f - (displayedBehindSec.toFloat() / sliderRangeSec.toFloat())).coerceIn(0f, 1f)
+                    } else {
+                        1f
+                    }
+                    val scrubberState = remember {
+                        SliderState(targetFraction, 0, 0f..1f)
+                    }
+                    LaunchedEffect(targetFraction, isDraggingScrubber) {
+                        if (!isDraggingScrubber) {
+                            scrubberState.value = targetFraction
+                        }
+                    }
                     Slider(
-                        value = if (canScrub) -displayedBehindSec.toFloat() else 0f,
-                        onValueChange = { raw ->
+                        state = scrubberState,
+                        onValueChange = { rawFraction: Float ->
                             if (canScrub) {
+                                val clamped = rawFraction.coerceIn(0f, 1f)
+                                scrubberState.value = clamped
                                 isDraggingScrubber = true
-                                dragBehindSec = (-raw).roundToInt().coerceIn(0, sliderRangeSec)
+                                dragBehindSec = ((1f - clamped) * sliderRangeSec).roundToInt()
+                                    .coerceIn(0, sliderRangeSec)
                             }
                         },
                         onValueChangeFinished = {
@@ -289,9 +306,8 @@ internal fun FloatingTransportDock(
                                 onScrubBehindSec(target)
                             }
                         },
-                        valueRange = -sliderRangeSec.toFloat()..0f,
                         enabled = canScrub,
-                        thumb = {
+                        thumb = { _: SliderState ->
                             Box(
                                 modifier = Modifier
                                     .size(14.dp)
@@ -300,11 +316,8 @@ internal fun FloatingTransportDock(
                                     .border(2.dp, colors.dockBg, CircleShape),
                             )
                         },
-                        track = { sliderState ->
-                            val span = (sliderState.valueRange.endInclusive - sliderState.valueRange.start)
-                                .takeIf { it > 0f } ?: 1f
-                            val fraction = ((sliderState.value - sliderState.valueRange.start) / span)
-                                .coerceIn(0f, 1f)
+                        track = { sliderState: SliderState ->
+                            val fraction = sliderState.coercedValueAsFraction.coerceIn(0f, 1f)
                             Canvas(
                                 modifier = Modifier
                                     .fillMaxWidth()

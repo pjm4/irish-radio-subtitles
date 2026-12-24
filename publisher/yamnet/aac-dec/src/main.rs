@@ -1,12 +1,12 @@
 use std::env;
 use std::io::{self, BufWriter, Cursor, ErrorKind, Read, Write};
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::codecs::CodecParameters;
 use symphonia::core::errors::Error;
-use symphonia::core::formats::FormatOptions;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 
 const TARGET_SAMPLE_RATE: u32 = 16_000;
 const MIN_VALID_SAMPLE_RATE: u32 = 8_000;
@@ -90,46 +90,45 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut hint = Hint::new();
     hint.with_extension("aac");
 
-    let probed = symphonia::default::get_probe().format(
-        &hint,
-        mss,
-        &FormatOptions::default(),
-        &MetadataOptions::default(),
-    )?;
-    let mut format = probed.format;
+    let fmt_opts = FormatOptions::default();
+    let meta_opts = MetadataOptions::default();
+    let mut format = symphonia::default::get_probe().probe(&hint, mss, fmt_opts, meta_opts)?;
 
     let track = format
-        .tracks()
-        .iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .default_track(TrackType::Audio)
         .ok_or("No supported audio track in ADTS stream")?;
     let track_id = track.id;
+    let codec_params = match track.codec_params.as_ref() {
+        Some(CodecParameters::Audio(audio)) => audio,
+        _ => return Err("Missing audio codec parameters in ADTS stream".into()),
+    };
 
-    let mut decoder =
-        symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default())?;
+    let opts = AudioDecoderOptions::default();
+    let mut decoder = symphonia::default::get_codecs().make_audio_decoder(codec_params, &opts)?;
 
     let mut mono: Vec<f32> = Vec::with_capacity(480_000);
-    let initial_rate = track.codec_params.sample_rate.unwrap_or(0);
+    let initial_rate = codec_params.sample_rate.unwrap_or(0);
     let mut locked_rate: u32 =
         if (MIN_VALID_SAMPLE_RATE..=MAX_VALID_SAMPLE_RATE).contains(&initial_rate) {
             initial_rate
         } else {
             0
         };
-    let mut src_channels: u32 = track.codec_params.channels.map_or(0, |c| c.count() as u32);
-    let mut sample_buf: Option<SampleBuffer<f32>> = None;
+    let mut src_channels: u32 = codec_params.channels.as_ref().map_or(0, |c| c.count() as u32);
+    let mut interleaved: Vec<f32> = Vec::new();
 
     loop {
         if mono.len() >= MAX_MONO_SAMPLES {
             break;
         }
         let packet = match format.next_packet() {
-            Ok(p) => p,
+            Ok(Some(p)) => p,
+            Ok(None) => break,
             Err(Error::IoError(err)) if err.kind() == ErrorKind::UnexpectedEof => break,
             Err(Error::ResetRequired) => break,
             Err(e) => return Err(e.into()),
         };
-        if packet.track_id() != track_id {
+        if packet.track_id != track_id {
             continue;
         }
         let decoded = match decoder.decode(&packet) {
@@ -139,31 +138,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             Err(e) => return Err(e.into()),
         };
 
-        let spec = *decoded.spec();
-        let ch = spec.channels.count();
-        if ch == 0 || !(MIN_VALID_SAMPLE_RATE..=MAX_VALID_SAMPLE_RATE).contains(&spec.rate) {
+        let spec = decoded.spec();
+        let rate = spec.rate();
+        let ch = spec.channels().count();
+        if ch == 0 || !(MIN_VALID_SAMPLE_RATE..=MAX_VALID_SAMPLE_RATE).contains(&rate) {
             continue;
         }
         if locked_rate == 0 {
-            locked_rate = spec.rate;
-        } else if spec.rate != locked_rate {
+            locked_rate = rate;
+        } else if rate != locked_rate {
             // Reject mid-stream sample-rate corruption so downsampling cannot over-allocate
             continue;
         }
         src_channels = ch as u32;
 
-        let cap = decoded.capacity() as u64;
-        let required_len = (cap as usize).saturating_mul(ch);
-        let need_new = match &sample_buf {
-            Some(b) => b.capacity() < required_len,
-            None => true,
-        };
-        if need_new {
-            sample_buf = Some(SampleBuffer::<f32>::new(cap, spec));
-        }
-        let sbuf = sample_buf.as_mut().unwrap();
-        sbuf.copy_interleaved_ref(decoded);
-        let interleaved = sbuf.samples();
+        interleaved.clear();
+        decoded.copy_to_vec_interleaved(&mut interleaved);
         let remaining = MAX_MONO_SAMPLES.saturating_sub(mono.len());
 
         if ch == 1 {

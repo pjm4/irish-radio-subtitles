@@ -25,20 +25,19 @@ THIRD-PARTY COMPONENTS & LICENSES
 
 2. Rust Audio Decoder (Optional YAMNet Gate / Docker Image)
    Full MPL-2.0 text: LICENSES/MPL-2.0.txt
-   - Symphonia (`symphonia`, `symphonia-codec-aac`, `symphonia-core`,
-     `symphonia-metadata` 0.5.5, compiled into `clois-aac-dec`)
+   - Symphonia (`symphonia`, `symphonia-codec-aac`, `symphonia-common`,
+     `symphonia-core`, `symphonia-metadata` 0.6.1, compiled into
+     `clois-aac-dec`)
      Licensed under the Mozilla Public License, Version 2.0 (MPL-2.0)
      Source code: https://github.com/pdeljanov/Symphonia
      Under MPL-2.0, source for the Symphonia crates is publicly available at
      the upstream repository above and the wrapper source resides in
      `publisher/yamnet/aac-dec/`.
    - Statically linked Rust crate dependencies (from `Cargo.lock`):
-     - `encoding_rs` — (Apache-2.0 OR MIT) AND BSD-3-Clause
      - `bytemuck` — Zlib OR Apache-2.0 OR MIT
-     - `arrayvec`, `bitflags`, `cfg-if`, `core_detect`, `lazy_static`, `log`,
-       `multiversion_no_op`, `num-complex`, `num-integer`, `num-traits`,
-       `primal-check`, `rustfft`, `scopeguard`, `simdutf8`, `strength_reduce`,
-       `transpose` — MIT OR Apache-2.0
+     - `bitflags`, `lazy_static`, `log`, `num-complex`, `num-integer`,
+       `num-traits`, `primal-check`, `regex-lite`, `rustfft`, `smallvec`,
+       `strength_reduce`, `transpose` — MIT OR Apache-2.0
 
 3. Local Audio Classifier (Optional YAMNet Gate / Docker Image)
    - onnxruntime-node & onnxruntime-common (Microsoft Corporation) — MIT License

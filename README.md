@@ -86,13 +86,13 @@ Licensed under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) for third
 
 | Path | Description |
 | --- | --- |
-| `android/` | Native Kotlin + Jetpack Compose + Media3 ExoPlayer (`1.5.1`) client with volatile 2-minute RAM HLS ring buffer, foreground `MediaSession` service, and ADTS + envelope sync. |
+| `android/` | Native Kotlin + Jetpack Compose + Media3 ExoPlayer (`1.11.2`) client with volatile 2-minute RAM HLS ring buffer, foreground `MediaSession` service, and ADTS + envelope sync. |
 | `publisher/hls-publisher.mjs` | Zero-dependency RTÉ RnaG HLS subtitle publisher with presence gating, server-side pre-roll ad caching, ADTS + PCM envelope fingerprinting, local JSON output, and optional Cloudflare R2 upload. |
 | `publisher/word-align.mjs` | Intra-card Irish word timing and multi-speaker dialogue turn aligner combining ABAIR `/v4/subtitles` utterances, 25 ms vocal-band energy envelopes, and Irish syllable weights. |
 | `publisher/yamnet/` | Optional local YAMNet ONNX audio gate (`onnxruntime-node`, SHA-256 verified `yamnet.onnx`) and pure-Rust Symphonia ADTS AAC decoder (`clois-aac-dec`). |
 | `server.mjs` / `ad-cache.mjs` | Zero-dependency `node:http` API server for subtitle feed and presence hosting, pre-roll ad cache, word translation, ABAIR quota status, and daily Gemini budget enforcement. |
 | `cloudflare-worker/` | Optional Cloudflare Worker (`presence-worker.js` + `wrangler.toml.example`) for remote listener heartbeats so a self-hosted publisher sleeps at 0 API tokens when idle. |
-| `Dockerfile` / `fly.toml` | Single-container Fly.io deployment (`node:22-bookworm-slim`, London `lhr`, persistent `/data` volume, auto-stop/start on HTTP). |
+| `Dockerfile` / `fly.toml` | Single-container Fly.io deployment (`node:26-bookworm-slim`, London `lhr`, persistent `/data` volume, auto-stop/start on HTTP). |
 | `Caddyfile.example` | Example Caddy reverse-proxy config with automatic HTTPS and stripped spoofable IP headers for VPS self-hosting. |
 
 ## Prerequisites
@@ -102,7 +102,7 @@ Licensed under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) for third
   - `ABAIR_KEY` — Irish speech recognition key from [ABAIR (abair.ie)](https://abair.ie)
   - `GEMINI_API_KEY` — Google AI Studio key for music gating, English translation, phrase notes, and contextual word lookup
 - **Android Build Toolchain** (for the Android app):
-  - **Android Studio** (recommended) or **JDK 17 / JDK 21** + **Android SDK 35** + **Gradle 8.10.2** (note: Gradle 8.10.2 does not support JDK 25)
+  - **Android Studio** (recommended) or **JDK 17 / JDK 21** + **Android SDK 37.1** + **Gradle 9.9.4**
 
 ## Quick Start
 

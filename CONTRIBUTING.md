@@ -19,7 +19,7 @@ Thank you for helping improve live Irish-language radio subtitles!
   ```
 
 ### Android Client (`android/`)
-- Requires **JDK 17 or JDK 21** (Gradle 8.10.2 does not support JDK 25) and **Android SDK 35**.
+- Requires **JDK 17 or JDK 21** and **Android SDK 37.1** (Gradle 9.9.4 wrapper included).
 - Copy relevant values from `android/local.properties.example` to `android/local.properties`.
 - Use the included Gradle wrapper:
   ```bash

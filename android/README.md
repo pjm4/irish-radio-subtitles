@@ -1,6 +1,6 @@
 # Clois Gaeilge — Android App
 
-Native Kotlin + Jetpack Compose + Media3 ExoPlayer (`1.5.1`) client for **RTÉ Raidió na Gaeltachta** with frame-exact synchronized Irish and English subtitles.
+Native Kotlin + Jetpack Compose + Media3 ExoPlayer (`1.11.2`) client for **RTÉ Raidió na Gaeltachta** with frame-exact synchronized Irish and English subtitles.
 
 ## Architecture (Zero Server Audio Bandwidth)
 
@@ -37,7 +37,7 @@ If omitted, `CLOIS_SUBTITLES_URL` defaults to `http://10.0.2.2:3456/data/live_hl
    node --env-file=.env server.mjs
    node --env-file=.env publisher/hls-publisher.mjs
    ```
-2. Open `android/` in **Android Studio** (Android SDK 35, JDK 17 or JDK 21) and click **Run**, or build from the command line using the included Gradle wrapper:
+2. Open `android/` in **Android Studio** (Android SDK 37.1, JDK 17 or JDK 21) and click **Run**, or build from the command line using the included Gradle wrapper:
    ```bash
    cd android
    ./gradlew :app:assembleDebug

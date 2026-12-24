@@ -25,10 +25,6 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
-    ignore:
-      # Symphonia 0.6+ changes core decoding/probing APIs; upgrade intentionally with NOTICE audit
-      - dependency-name: "symphonia"
-        versions: [">= 0.6.0"]
 
   - package-ecosystem: "gradle"
     directory: "/android"
@@ -39,18 +35,6 @@ updates:
       android-dependencies:
         patterns:
           - "*"
-    ignore:
-      # Stay on AGP 8.x / Gradle 8.x / compileSdk 35 / Kotlin 2.0 until coordinated toolchain upgrade
-      - dependency-name: "com.android.application"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "gradle-wrapper"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "androidx.core:core-ktx"
-        versions: [">= 1.16.0"]
-      - dependency-name: "androidx.compose:compose-bom"
-        versions: [">= 2025.05.00"]
-      - dependency-name: "org.jetbrains.kotlinx:kotlinx-coroutines-android"
-        versions: [">= 1.10.0"]
 
   - package-ecosystem: "docker"
     directory: "/"
