@@ -25,7 +25,6 @@ ENV BUILD_SHA=${BUILD_SHA} \
     HOST=0.0.0.0 \
     PORT=3456 \
     TRUST_PROXY=true \
-    ENABLE_LIVE_DVR=false \
     ALLOW_PUBLIC_TRANSCRIBE=false \
     NODE_MAX_OLD_SPACE_MB=96
 
@@ -50,7 +49,6 @@ COPY lib ./lib/
 COPY server.mjs ad-cache.mjs ./
 COPY publisher/hls-publisher.mjs publisher/word-align.mjs ./publisher/
 COPY publisher/yamnet/yamnet-gate.mjs ./publisher/yamnet/yamnet-gate.mjs
-COPY public/index.html public/styles.css public/app.js public/favicon.svg ./public/
 COPY docker-entrypoint.sh ./docker-entrypoint.sh
 
 # Keep /app code owned by root (read-only for runtime user `node`); only writable data dirs

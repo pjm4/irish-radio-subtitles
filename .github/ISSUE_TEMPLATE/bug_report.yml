@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a bug in the Android app, subtitle publisher, backend server, or web UI.
+description: Report a bug in the Android app, subtitle publisher, or backend server.
 title: "[Bug]: "
 labels: ["bug"]
 body:
@@ -16,7 +16,6 @@ body:
         - HLS Subtitle Publisher (publisher/hls-publisher.mjs)
         - Backend Server (server.mjs / ad-cache.mjs)
         - Local YAMNet / Rust AAC Decoder (publisher/yamnet/)
-        - Web UI (public/index.html)
         - Docker / Fly.io / Cloudflare Worker
     validations:
       required: true

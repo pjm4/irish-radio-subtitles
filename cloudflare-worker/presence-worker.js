@@ -1,5 +1,5 @@
 /**
- * Optional free Cloudflare Worker for Android/web listener heartbeats.
+ * Optional free Cloudflare Worker for Android listener heartbeats.
  * Lets an outbound-only publisher sleep (0 ABAIR/Gemini tokens) when 0 listeners are active.
  *
  * Bindings & Secrets:

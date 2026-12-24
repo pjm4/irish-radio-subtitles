@@ -7,9 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
-- Native Android client (`android/`) streaming RTÉ Raidió na Gaeltachta directly into volatile RAM (`memhls://`) with `±23ms` ADTS fingerprint and 50 ms PCM envelope subtitle sync, foreground `MediaSession` playback service, toggleable English display (**Show / Blur / Hide**), phrase notes, and Word Inspector.
-- Zero-dependency Node.js backend (`server.mjs`) and HLS subtitle publisher (`publisher/hls-publisher.mjs`) with listener presence gating, server-side Irish pre-roll ad caching (`ad-cache.mjs`), ABAIR v4 Irish ASR, Gemini translation/word lookup, and persistent daily Gemini budget ceilings.
+- Native Android client (`android/`) streaming RTÉ Raidió na Gaeltachta directly into volatile RAM (`memhls://`) with `±23ms` ADTS fingerprint and 50 ms PCM envelope subtitle sync, foreground `MediaSession` playback service, toggleable English display (**Show / Blur / Hide**), multi-speaker dialogue turn cards, phrase notes, and Word Inspector.
+- Intra-card word-level alignment (`publisher/word-align.mjs`) combining ABAIR `/v4/subtitles` timed utterances, 25 ms vocal-band energy envelopes, and Irish syllable weighting.
+- Zero-dependency Node.js API server (`server.mjs`) and HLS subtitle publisher (`publisher/hls-publisher.mjs`) with listener presence gating, server-side Irish pre-roll ad caching (`ad-cache.mjs`), ABAIR v4 Irish ASR, Gemini translation/word lookup, and persistent daily Gemini budget ceilings.
 - Optional local YAMNet ONNX audio gate (`publisher/yamnet/`) and pure-Rust Symphonia ADTS AAC decoder (`clois-aac-dec`) cutting Gemini gate calls by ~90–95%.
 - Single-container Fly.io deployment (`Dockerfile`, `fly.toml`, `docker-entrypoint.sh`) with scale-to-zero auto-stop/start and persistent `/data` volume initialization, plus optional Cloudflare R2 and Worker presence support (`cloudflare-worker/`).
-- Local/development web client (`public/index.html`) with Live DVR playback (disabled by default in production via `ENABLE_LIVE_DVR=false`), Word Inspector, and fullscreen TV Strip mode.
 - Full third-party license notices (`LICENSE`, `NOTICE`, `LICENSES/OFL-1.1.txt`, `LICENSES/MPL-2.0.txt`, and in-app `third_party_notices.txt`) and privacy/security documentation (`PRIVACY.md`, `SECURITY.md`).

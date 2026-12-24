@@ -4,7 +4,7 @@ Thank you for helping improve live Irish-language radio subtitles!
 
 ## Development Setup
 
-### Backend & Web (`server.mjs`, `publisher/`, `public/index.html`)
+### Backend (`server.mjs`, `ad-cache.mjs`, `publisher/`)
 - Requires **Node.js 20.6+** (zero npm dependencies for core server and publisher).
 - Copy `.env.example` to `.env` and add your `ABAIR_KEY` and `GEMINI_API_KEY`.
 - Start the server and publisher:
@@ -29,18 +29,20 @@ Thank you for helping improve live Irish-language radio subtitles!
 
 ## Checks Before Opening a Pull Request
 
-1. **Node & web JS syntax checks and backend tests:**
+1. **Node & Worker syntax checks and backend tests:**
    ```bash
    node --check lib/atomic-fs.mjs
    node --check lib/build-info.mjs
    node --check server.mjs
    node --check ad-cache.mjs
    node --check publisher/hls-publisher.mjs
+   node --check publisher/word-align.mjs
    node --check publisher/yamnet/yamnet-gate.mjs
    node --check publisher/yamnet/download-model.mjs
    node --check publisher/yamnet/shadow-bench.mjs
    node --check cloudflare-worker/presence-worker.js
-   node --check public/app.js
+   node --check tests/security.test.mjs
+   node --check tests/unit.test.mjs
    node --test tests/*.test.mjs
    ```
 2. **Android unit tests, lint & build:**
@@ -48,7 +50,7 @@ Thank you for helping improve live Irish-language radio subtitles!
    cd android
    ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
    ```
-4. **Never commit secrets or local artifacts** (`.env`, `android/local.properties`, keystores, `.mp3`/`.aac` recordings, or generated `public/data/live_hls_subtitles.json`).
+3. **Never commit secrets or local artifacts** (`.env`, `android/local.properties`, keystores, `.mp3`/`.aac` recordings, or generated `public/data/live_hls_subtitles.json`).
 
 ## Licensing
 

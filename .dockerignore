@@ -11,12 +11,12 @@
 *.pem
 *.mp3
 *.aac
+*.srt
 *.apk
 *.aab
 android
 cloudflare-worker
 tests
-public/media
 public/data/abair_jobs.json
 public/data/gemini_usage.json
 public/data/live_hls_subtitles.json

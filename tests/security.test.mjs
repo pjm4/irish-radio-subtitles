@@ -86,29 +86,28 @@ async function startTestServer(extraEnv = {}) {
   };
 }
 
-test("public server blocks path traversal, case-bypass data leaks, dead routes, Live DVR in prod, and CSRF", async () => {
+test("public server blocks path traversal, case-bypass data leaks, dead routes, and CSRF", async () => {
   const srv = await startTestServer();
   try {
-    // 1. Security headers + strict script-src CSP on /, plus extracted CSS/JS assets
-    const homeRes = await fetch(`${srv.baseUrl}/`);
-    assert.equal(homeRes.status, 200);
-    assert.equal(homeRes.headers.get("x-content-type-options"), "nosniff");
-    assert.equal(homeRes.headers.get("x-frame-options"), "DENY");
-    assert.equal(homeRes.headers.get("referrer-policy"), "no-referrer");
-    const csp = homeRes.headers.get("content-security-policy") || "";
-    assert.ok(csp.includes("object-src 'none'"));
-    assert.ok(csp.includes("script-src 'self';"), `Expected strict script-src 'self', got: ${csp}`);
-    assert.equal((await fetch(`${srv.baseUrl}/styles.css`)).status, 200);
-    assert.equal((await fetch(`${srv.baseUrl}/app.js`)).status, 200);
+    // 1. Security headers on /data/live_hls_subtitles.json and 404 on root / non-allowlisted paths
+    const feedRes = await fetch(`${srv.baseUrl}/data/live_hls_subtitles.json`);
+    assert.equal(feedRes.status, 200);
+    assert.equal(feedRes.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(feedRes.headers.get("x-frame-options"), "DENY");
+    assert.equal(feedRes.headers.get("referrer-policy"), "no-referrer");
+    assert.equal((await fetch(`${srv.baseUrl}/`)).status, 404);
+    assert.equal((await fetch(`${srv.baseUrl}/index.html`)).status, 404);
+    assert.equal((await fetch(`${srv.baseUrl}/styles.css`)).status, 404);
+    assert.equal((await fetch(`${srv.baseUrl}/app.js`)).status, 404);
 
     // 2. Malformed URL & null-byte path return 400 (not 500)
     assert.equal((await fetch(`${srv.baseUrl}/%E0%A4%A`)).status, 400);
-    assert.equal((await fetch(`${srv.baseUrl}/index.html%00.txt`)).status, 400);
+    assert.equal((await fetch(`${srv.baseUrl}/data/live_hls_subtitles.json%00.txt`)).status, 400);
 
     // 3. Path traversal & static non-GET methods blocked
     assert.equal((await fetch(`${srv.baseUrl}/%2e%2e/server.mjs`)).status, 404);
     assert.equal((await fetch(`${srv.baseUrl}/..%5c.env`)).status, 404);
-    assert.equal((await fetch(`${srv.baseUrl}/index.html`, { method: "POST" })).status, 405);
+    assert.equal((await fetch(`${srv.baseUrl}/data/live_hls_subtitles.json`, { method: "POST" })).status, 405);
 
     // 4. Internal state files (including case variants and temp files) blocked by strict allowlist
     for (const badPath of [
@@ -123,15 +122,18 @@ test("public server blocks path traversal, case-bypass data leaks, dead routes, 
       assert.equal((await fetch(`${srv.baseUrl}${badPath}`)).status, 404, `Expected 404 for ${badPath}`);
     }
 
-    // 5. Removed routes & production-disabled Live DVR return 404
+    // 5. Removed routes return 404
     for (const [method, p] of [
       ["POST", "/api/translate-segments"],
       ["GET", "/api/presets"],
       ["POST", "/api/abair/subtitles/start"],
       ["POST", "/api/abair/subtitles/poll"],
       ["POST", "/api/live/start"],
+      ["POST", "/api/live/stop"],
       ["GET", "/api/live/poll"],
+      ["GET", "/api/live/events"],
       ["GET", "/api/live/stream.mp3"],
+      ["GET", "/api/dev/reload"],
     ]) {
       const r = await fetch(`${srv.baseUrl}${p}`, {
         method,
@@ -149,7 +151,7 @@ test("public server blocks path traversal, case-bypass data leaks, dead routes, 
     });
     assert.equal(adSubRes.status, 403);
 
-    // 7. Cross-site browser POST (including Origin: null) blocked by CSRF guard when APP_SECRET is unset
+    // 7. Cross-site POST (including Origin: null) blocked by CSRF guard when APP_SECRET is unset
     const csrfRes = await fetch(`${srv.baseUrl}/api/hls/presence/ping?cid=attacker`, {
       method: "POST",
       headers: { "Sec-Fetch-Site": "cross-site", Origin: "https://evil.example" },
@@ -216,8 +218,9 @@ test("APP_SECRET, PUBLIC_HLS_FEED scoping, and internal/admin /api/ads/submit au
     });
     assert.equal(okAuth.status, 200);
     const cfg = await okAuth.json();
-    assert.equal(cfg.enableLiveDvr, false);
     assert.equal(cfg.allowPublicTranscribe, false);
+    assert.equal("enableLiveDvr" in cfg, false);
+    assert.equal("webBuild" in cfg, false);
 
     // 5. APP_SECRET alone does NOT bypass ALLOW_PUBLIC_TRANSCRIBE=false on /api/ads/submit
     const blockedAd = await fetch(`${srv.baseUrl}/api/ads/submit`, {
@@ -628,33 +631,6 @@ test("TRUST_CLOUDFLARE prioritizes CF-Connecting-IP and normalizes IPv6 /64 pref
       }
     }
     assert.equal(hit429, true, "Expected IPv6 /64 normalization on CF-Connecting-IP to trigger 429");
-  } finally {
-    await srv.stop();
-  }
-});
-
-test("ENABLE_LIVE_DVR=true enforces auth on /api/live/start and prevents /api/live/poll from registering unknown viewers", async () => {
-  const srv = await startTestServer({
-    ENABLE_LIVE_DVR: "true",
-    ALLOW_PUBLIC_TRANSCRIBE: "false",
-    ABAIR_KEY: "dummy-abair",
-    GEMINI_API_KEY: "dummy-gemini",
-  });
-  try {
-    // 1. /api/live/start still blocked when ALLOW_PUBLIC_TRANSCRIBE=false
-    const startBlocked = await fetch(`${srv.baseUrl}/api/live/start`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cid: "viewer-1" }),
-    });
-    assert.equal(startBlocked.status, 403);
-
-    // 2. /api/live/poll with unknown cid must NOT register a viewer
-    const pollRes = await fetch(`${srv.baseUrl}/api/live/poll?cid=unknown-viewer-${"x".repeat(200)}`);
-    assert.equal(pollRes.status, 200);
-    const pollJson = await pollRes.json();
-    assert.equal(pollJson.active, false);
-    assert.equal(pollJson.viewerCount, 0);
   } finally {
     await srv.stop();
   }

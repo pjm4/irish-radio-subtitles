@@ -2,38 +2,39 @@
 
 Real-time Irish (`Gaeilge`) and English subtitles, phrase notes, and an interactive Word Inspector for **RTÉ Raidió na Gaeltachta** (24/7 live radio).
 
-The core Node.js server (`server.mjs`) and HLS subtitle publisher (`publisher/hls-publisher.mjs`) have **zero npm dependencies** — no `npm install` or frontend build step is required for local startup. An optional local YAMNet ONNX audio gate (`publisher/yamnet/`) + pure-Rust Symphonia AAC decoder is bundled in the Docker image to cut Gemini gate calls by ~90–95%.
+The core Node.js API server (`server.mjs`) and HLS subtitle publisher (`publisher/hls-publisher.mjs`) have **zero npm dependencies** — no `npm install` is required for local startup. An optional local YAMNet ONNX audio gate (`publisher/yamnet/`) + pure-Rust Symphonia AAC decoder is bundled in the Docker image to cut Gemini gate calls by ~90–95%.
 
 Licensed under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) for third-party licenses, font attributions, and non-affiliation notices).
 
 ## Features
 
-- **Android-First 24/7 Live Radio**: Native Android Direct HLS app streams live RTÉ Raidió na Gaeltachta directly to the phone (0 server audio bandwidth). An optional local Web Live DVR player is included for local/development use and disabled by default in production (`ENABLE_LIVE_DVR=false`).
+- **Native Android 24/7 Live Radio**: Streams live RTÉ Raidió na Gaeltachta directly from RTÉ to the phone (0 server audio bandwidth, zero audio uploads or proxying).
 - **Zero-Token Cost Controls**:
-  - Local silence detection, optional local YAMNet ONNX music gating (`YAMNET_MODE=hybrid`), and a Gemini Music Gate skip dead air, music, and spoken English before calling ABAIR (**0 ABAIR tokens**).
+  - Local YAMNet ONNX music gating (`YAMNET_MODE=hybrid`) and a Gemini Music Gate skip dead air, music, and spoken English before calling ABAIR (**0 ABAIR tokens**).
   - Server-side pre-roll ad subtitle caching (`ad-cache.mjs`) lets the publisher cache repeated Irish RTÉ pre-roll ads once and serve them read-only to Android clients by ADTS fingerprint or `(adId, tlenMs)` with zero phone audio uploads.
   - Listener presence gating pauses live transcription automatically when no client is actively listening, and persistent daily ceilings (`GEMINI_DAILY_MAX_CALLS`, `GEMINI_DAILY_MAX_TOKENS`, `WORD_TRANSLATE_DAILY_MAX_CALLS`, `AD_SUBMIT_DAILY_MAX_CALLS`) cap maximum API spend.
 - **Frame-Exact HLS Audio-Subtitle Sync (`±23ms`)**:
   - The Android app streams audio directly from RTÉ into a volatile RAM ring buffer (~184s total: 2-minute scrub-back behind the 38s live edge + ~26s cushion, ~3.0 MB RAM, never written to disk) backed by a foreground `MediaSession` playback service with lock-screen and Bluetooth controls.
   - Both the HLS publisher and Android client expire Triton Digital pre-roll ads using ID3v2 metadata (`cue_id`/`ad_id`, `TLEN`, `PRIV` PTS) and lock independent HLS sessions within `±23ms` using 64-bit FNV-1a ADTS 4-frame audio fingerprints plus a cross-encoder 50 ms PCM envelope ZNCC fallback (`AudioEnvelopeMatcher`) across pre-roll ads, CDN edge switches, and pauses up to 2 minutes.
 - **Irish Learning Tools**:
-  - Proportional word-level highlighting synced to each segment's speech span.
-  - Toggleable English subtitles (**Show** / **Blur** / **Hide** in Android), multi-word phrase notes, and a fullscreen **TV Strip** view in the local web client.
-  - **Word Inspector**: Tap any Irish word to strip initial mutations (*Séimhiú*, *Urú*, `t-`, `n-`, `d'`), see a contextual English meaning (Android via `/api/translate-word`), and open Teanglann.ie, Grammar, or Foclóir.ie.
+  - Intra-card word-level highlighting aligned via ABAIR `/v4/subtitles` timed utterances, 25 ms vocal-band energy envelopes, and Irish syllable weighting (`publisher/word-align.mjs`), plus multi-speaker dialogue turns.
+  - Toggleable English subtitles (**Show** / **Blur** / **Hide**) and multi-word phrase notes.
+  - **Word Inspector**: Tap any Irish word to strip initial mutations (*Séimhiú*, *Urú*, `t-`, `n-`, `d'`), see a contextual English meaning via `/api/translate-word`, and open Teanglann.ie, Grammar, or Foclóir.ie.
 
 ## Architecture & Security Model
 
 ```text
-+------------------------------------+      +--------------------------------+
-|        Android App (Phone)         |      |   Web Browser (Local / Dev)    |
-| - ExoPlayer + memhls:// RAM buffer |      | - Optional Live DVR player     |
-| - ADTS + envelope sync (+/-23ms)   |      |   (disabled in prod by default)|
-| - Read-only /api/ads/lookup        |      | - Word Inspector & TV Strip    |
-+-----+----------------------+-------+      +---------------+----------------+
-      |                      | HTTPS (opt. X-App-Secret)    | HTTP/HTTPS
-      |                      | (presence ping, subtitles,   | (local dev only)
-      |                      |  ad lookup, word lookup)     |
-      |                      v                              v
++------------------------------------+
+|        Android App (Phone)         |
+| - ExoPlayer + memhls:// RAM buffer |
+| - ADTS + envelope sync (+/-23ms)   |
+| - Read-only /api/ads/lookup        |
+| - Word Inspector & dialogue cards  |
++-----+----------------------+-------+
+      |                      | HTTPS (opt. X-App-Secret)
+      |                      | (presence ping, subtitles,
+      |                      |  ad lookup, word lookup)
+      |                      v
       |       +--------------------------------------------------------------+
       |       |       Fly.io Container (single instance, scale-to-zero)      |
       |       |                                                              |
@@ -53,7 +54,7 @@ Licensed under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) for third
       |       |  |        Publisher (publisher/hls-publisher.mjs)         |  |
       |       |  | - Caches unseen pre-roll ads server-side               |  |
       |       |  | - Local YAMNet ONNX + Rust AAC decode (hybrid gate)    |  |
-      |       |  | - Borderline Gemini gate, ABAIR ASR, EN translate      |  |
+      |       |  | - Borderline Gemini gate, ABAIR ASR, word align & EN   |  |
       |       |  +---+--------------------+------------------+---------+--+  |
       +------|--------------------|------------------|---------|-------------+
       |      | HLS .aac           | gate / translate | ASR +   | (opt)
@@ -62,7 +63,7 @@ Licensed under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) for third
       v      v                    v                  v         v
 +-------------------------+      +----------------+   +----------+ +--------+
 |    RTÉ / Triton CDN     |      |   Gemini API   |   | ABAIR v4 | | R2 CDN |
-| - Live RnaG HLS & MP3   |      | - Borderline   |   | - Irish  | | (opt.) |
+| - Live RnaG HLS stream  |      | - Borderline   |   | - Irish  | | (opt.) |
 | - Pre-roll ad segments  |      |   music gate   |   |   ASR    | +--------+
 +-------------------------+      | - EN translate |   | - Daily  |
                                  | - Word lookup  |   |   quota  |
@@ -71,14 +72,14 @@ Licensed under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) for third
 
 **Live flow**:
 1. The Android app streams live audio directly from RTÉ/Triton into its volatile RAM buffer (0 server audio bandwidth, zero audio uploads) and sends ephemeral presence pings to `server.mjs`, waking the Fly.io container if stopped.
-2. `publisher/hls-publisher.mjs` sees an active listener via loopback `/api/hls/presence/status`, fetches the same RTÉ HLS segments, caches unseen Irish pre-roll ads server-side via loopback `/api/ads/submit`, filters clear music/silence locally via YAMNet ONNX (`clois-aac-dec` + `yamnet.onnx`), sends borderline segments to Gemini, transcribes spoken Irish with ABAIR v4, translates to English with Gemini, and writes UTC-stamped subtitles plus 64-bit ADTS audio fingerprints (and 50 ms PCM envelopes) to `public/data/live_hls_subtitles.json` (and optionally Cloudflare R2).
+2. `publisher/hls-publisher.mjs` sees an active listener via loopback `/api/hls/presence/status`, fetches the same RTÉ HLS segments, caches unseen Irish pre-roll ads server-side via loopback `/api/ads/submit`, filters clear music/silence locally via YAMNet ONNX (`clois-aac-dec` + `yamnet.onnx`), sends borderline segments to Gemini, transcribes spoken Irish with ABAIR v4, aligns word timings and speaker turns, translates to English with Gemini, and writes UTC-stamped subtitles plus 64-bit ADTS audio fingerprints (and 50 ms PCM envelopes) to `public/data/live_hls_subtitles.json` (and optionally Cloudflare R2).
 3. The Android app polls `live_hls_subtitles.json` over HTTPS and matches ADTS fingerprints (or PCM envelopes across Triton encoder pools) against its RAM buffer to lock subtitles within `±23ms`.
 4. When no listener is active, the publisher idles at 0 API tokens and Fly.io automatically stops the container.
 
-- **Backend-only API keys**: `ABAIR_KEY` and `GEMINI_API_KEY` live strictly on the server (`.env` or cloud secrets) and are never shipped to the browser or Android APK.
+- **Backend-only API keys**: `ABAIR_KEY` and `GEMINI_API_KEY` live strictly on the server (`.env` or cloud secrets) and are never shipped in the Android APK.
 - **Public vs. private hosting**:
-  - **Public Android backend** (e.g., for a Google Play release): Run without `APP_SECRET`, keeping `ENABLE_LIVE_DVR=false`, `ALLOW_PUBLIC_TRANSCRIBE=false`, loopback-only `/api/ads/submit`, per-IP rate limits, global concurrency caps, and hard daily Gemini ceilings active.
-  - **Private/self-hosted backend**: Set `APP_SECRET` (and matching `CLOIS_APP_SECRET` in private builds) to require `X-App-Secret` on all endpoints except `/healthz`. Note that enabling `APP_SECRET` intentionally blocks direct browser access to the web UI because browsers do not send custom `X-App-Secret` headers on page loads.
+  - **Public Android backend** (e.g., for a Google Play release): Run without `APP_SECRET`, keeping `ALLOW_PUBLIC_TRANSCRIBE=false`, loopback-only `/api/ads/submit`, per-IP rate limits, global concurrency caps, and hard daily Gemini ceilings active.
+  - **Private/self-hosted backend**: Set `APP_SECRET` (and matching `CLOIS_APP_SECRET` in private builds) to require `X-App-Secret` on all endpoints except `/healthz`.
 - **Hardened Android releases**: Release builds enforce strict HTTPS with zero cleartext exceptions (`src/main/res/xml/network_security_config.xml`), allow local/LAN HTTP only in debug builds, fail fast when signed without an `https://` `CLOIS_SUBTITLES_URL`, block both cloud backup and Android 12+ device-to-device transfer (`allowBackup="false"`), enable R8 code + resource shrinking, automatically strip `CLOIS_APP_SECRET` from release `BuildConfig`, and keep audio strictly in volatile RAM.
 
 ## Project Structure
@@ -87,12 +88,12 @@ Licensed under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) for third
 | --- | --- |
 | `android/` | Native Kotlin + Jetpack Compose + Media3 ExoPlayer (`1.5.1`) client with volatile 2-minute RAM HLS ring buffer, foreground `MediaSession` service, and ADTS + envelope sync. |
 | `publisher/hls-publisher.mjs` | Zero-dependency RTÉ RnaG HLS subtitle publisher with presence gating, server-side pre-roll ad caching, ADTS + PCM envelope fingerprinting, local JSON output, and optional Cloudflare R2 upload. |
+| `publisher/word-align.mjs` | Intra-card Irish word timing and multi-speaker dialogue turn aligner combining ABAIR `/v4/subtitles` utterances, 25 ms vocal-band energy envelopes, and Irish syllable weights. |
 | `publisher/yamnet/` | Optional local YAMNet ONNX audio gate (`onnxruntime-node`, SHA-256 verified `yamnet.onnx`) and pure-Rust Symphonia ADTS AAC decoder (`clois-aac-dec`). |
-| `server.mjs` / `ad-cache.mjs` | Zero-dependency `node:http` server for subtitle/presence hosting, pre-roll ad cache, word translation, ABAIR quota status, daily Gemini budget enforcement, and optional local Web Live DVR. |
-| `public/index.html` | Single-file local/dev web client (HTML, CSS, JS) with live radio player, live transcript feed, Word Inspector, TV Strip mode, and settings modal. |
+| `server.mjs` / `ad-cache.mjs` | Zero-dependency `node:http` API server for subtitle feed and presence hosting, pre-roll ad cache, word translation, ABAIR quota status, and daily Gemini budget enforcement. |
 | `cloudflare-worker/` | Optional Cloudflare Worker (`presence-worker.js` + `wrangler.toml.example`) for remote listener heartbeats so a self-hosted publisher sleeps at 0 API tokens when idle. |
 | `Dockerfile` / `fly.toml` | Single-container Fly.io deployment (`node:22-bookworm-slim`, London `lhr`, persistent `/data` volume, auto-stop/start on HTTP). |
-| `Caddyfile.example` | Example Caddy reverse-proxy config with automatic HTTPS, stripped spoofable IP headers, and unbuffered MP3/SSE streaming. |
+| `Caddyfile.example` | Example Caddy reverse-proxy config with automatic HTTPS and stripped spoofable IP headers for VPS self-hosting. |
 
 ## Prerequisites
 
@@ -116,7 +117,7 @@ cp .env.example .env
 ```env
 ABAIR_KEY=your_abair_api_key
 GEMINI_API_KEY=your_gemini_api_key
-# Optional: protect private endpoints with a shared header secret (blocks browser web UI)
+# Optional: protect private endpoints with a shared X-App-Secret header
 # APP_SECRET=your_random_secret
 ```
 
@@ -124,7 +125,7 @@ Never commit `.env`.
 
 ### 2. Start the Backend Server & HLS Publisher
 
-Terminal 1 — presence API, quota status, local subtitle feed, and local dev web UI (`http://localhost:3456`):
+Terminal 1 — presence API, quota status, word lookup, ad cache, and local subtitle feed (`http://localhost:3456`):
 
 ```bash
 node --env-file=.env server.mjs
@@ -192,7 +193,7 @@ App endpoints and optional self-hosted secrets are injected at build time from G
      ```
   4. Set backend secrets (never stored in the repo):
      ```bash
-     # Public Android backend (no APP_SECRET; relies on ENABLE_LIVE_DVR=false, rate limits, and daily caps):
+     # Public Android backend (no APP_SECRET; relies on ALLOW_PUBLIC_TRANSCRIBE=false, rate limits, and daily caps):
      fly secrets set ABAIR_KEY=your_abair_key GEMINI_API_KEY=your_gemini_key ADMIN_KEY=your_admin_secret
 
      # Private/personal backend (also require X-App-Secret on all routes):
@@ -205,16 +206,16 @@ App endpoints and optional self-hosted secrets are injected at build time from G
   6. Point `CLOIS_SUBTITLES_URL` in `android/local.properties` (or `-PCLOIS_SUBTITLES_URL=...`) to `https://<your-app-name>.fly.dev/data/live_hls_subtitles.json`.
   7. Tail logs anytime with `fly logs`. If you ever see OOM restarts under heavy load, bump RAM in one command: `fly scale memory 512`.
 - **Raspberry Pi / VPS -> Cloudflare R2**: See [`publisher/README.md`](publisher/README.md) to publish `subtitles.json` to an R2 bucket behind a custom HTTPS domain and pair it with [`cloudflare-worker/presence-worker.js`](cloudflare-worker/presence-worker.js).
-- **Public Web Server**: See [`Caddyfile.example`](Caddyfile.example) for automatic HTTPS with stripped proxy headers and `flush_interval -1`, and set `NODE_ENV=production`, `TRUST_PROXY=true`, and `ADMIN_KEY` in `.env`.
+- **Self-Hosted VPS / Reverse Proxy**: See [`Caddyfile.example`](Caddyfile.example) for automatic HTTPS with stripped proxy headers, and set `NODE_ENV=production`, `TRUST_PROXY=true`, and `ADMIN_KEY` in `.env`.
 
 ## Attribution, Non-Affiliation & Broadcast Content Notice
 
 Clois Gaeilge, Feic Gaeilge is an independent open-source project and is **not affiliated with, endorsed by, or sponsored by RTÉ, ABAIR / Trinity College Dublin, Foras na Gaeilge, or Google**.
 
-- **RTÉ Raidió na Gaeltachta**: Live radio broadcasts belong to **Raidió Teilifís Éireann (RTÉ)**. In Android Direct HLS mode, audio streams directly from RTÉ to the listener's device in volatile RAM and is never saved to disk, uploaded, or redistributed. The optional local Web Live DVR mode (`/api/live/stream.mp3`, disabled by default in production via `ENABLE_LIVE_DVR=false`) proxies RTÉ MP3 audio and is intended strictly for personal/development use unless authorized by RTÉ.
+- **RTÉ Raidió na Gaeltachta**: Live radio broadcasts belong to **Raidió Teilifís Éireann (RTÉ)**. Audio streams directly from RTÉ to the listener's Android device in volatile RAM and is never saved to disk, uploaded, proxied, or redistributed.
 - **ABAIR (Trinity College Dublin)**: Irish automatic speech recognition is powered by [ABAIR](https://abair.ie), Phonetics and Speech Laboratory, Trinity College Dublin. Please review ABAIR's API terms of use and quota limits before running a public deployment.
-- **Foras na Gaeilge**: Dictionary buttons deep-link to public web pages on [Teanglann.ie](https://www.teanglann.ie) and [Foclóir.ie](https://www.focloir.ie) in the user's browser.
-- **Google**: Translation, phrase notes, contextual word definitions, and fallback music gating use the Google Gemini API; the optional local web UI loads fonts from Google Fonts.
+- **Foras na Gaeilge**: Dictionary buttons deep-link to public pages on [Teanglann.ie](https://www.teanglann.ie) and [Foclóir.ie](https://www.focloir.ie) in the user's device browser.
+- **Google**: Translation, phrase notes, contextual word definitions, and fallback music gating use the Google Gemini API.
 - See [PRIVACY.md](PRIVACY.md), [SECURITY.md](SECURITY.md), and [NOTICE](NOTICE) for privacy, security, and third-party license details.
 
 ## License

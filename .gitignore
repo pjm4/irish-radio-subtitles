@@ -7,14 +7,12 @@
 *.p12
 *.pem
 
-# Audio captures & compiled mobile packages
+# Audio captures, transcripts & compiled mobile packages
 *.mp3
 *.aac
+*.srt
 *.apk
 *.aab
-
-# Downloaded / live radio MP3 cache
-public/media/
 
 # Local runtime state
 public/data/abair_jobs.json

@@ -12,7 +12,5 @@ binding = "PRESENCE_KV"
 id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
 
 [vars]
-# Optional: restrict browser CORS origin (omit for Android-only deployments)
-# ALLOWED_ORIGIN = "https://radio.example.com"
 # Only set true if you intentionally want unauthenticated public presence pings:
 ALLOW_PUBLIC_PRESENCE = "false"

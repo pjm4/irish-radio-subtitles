@@ -32,8 +32,7 @@ const adSubtitleCache = createAdSubtitleCache(AD_CACHE_PATH);
 const adSubmitInFlight = new Map();
 const MAX_CONCURRENT_AD_SUBMITS = 2;
 const MAX_CONCURRENT_WORD_TRANSLATIONS = 8;
-const MAX_LIVE_SOCKETS_PER_IP = 5;
-const COMPRESSIBLE_STATIC_EXTS = new Set([".json", ".html", ".css", ".js", ".svg"]);
+const COMPRESSIBLE_STATIC_EXTS = new Set([".json"]);
 const MAX_STATIC_ASSET_CACHE_ENTRIES = 16;
 const staticAssetCache = new Map(); // filePath -> { key, rawBuf, gzBuf }
 
@@ -71,17 +70,12 @@ const INTERNAL_PUBLISHER_TOKEN = (process.env.INTERNAL_PUBLISHER_TOKEN || "").tr
 const PUBLIC_HLS_FEED = process.env.PUBLIC_HLS_FEED === "true";
 const IS_PROD = process.env.NODE_ENV === "production";
 const ALLOW_PUBLIC_TRANSCRIBE = process.env.ALLOW_PUBLIC_TRANSCRIBE === "true";
-const ENABLE_LIVE_DVR =
-  process.env.ENABLE_LIVE_DVR !== undefined
-    ? process.env.ENABLE_LIVE_DVR === "true"
-    : !IS_PROD;
 const TRUST_PROXY = process.env.TRUST_PROXY === "true";
 const TRUST_FLY_PROXY =
   process.env.TRUST_FLY_PROXY !== undefined
     ? process.env.TRUST_FLY_PROXY === "true"
     : Boolean(process.env.FLY_APP_NAME);
 const TRUST_CLOUDFLARE = process.env.TRUST_CLOUDFLARE === "true";
-const MAX_LIVE_VIEWERS = Math.max(5, Number(process.env.MAX_LIVE_VIEWERS || 200));
 
 const GEMINI_DAILY_MAX_CALLS = parseNonNegInt(process.env.GEMINI_DAILY_MAX_CALLS, IS_PROD ? 4000 : 0);
 const GEMINI_DAILY_MAX_TOKENS = parseNonNegInt(process.env.GEMINI_DAILY_MAX_TOKENS, IS_PROD ? 1_500_000 : 0);
@@ -156,56 +150,9 @@ function getBaseSecurityHeaders(extra = {}) {
   return headers;
 }
 const ABAIR_BASE = "https://api.abair.ie/v4";
-const RNAG_LIVE_MP3_URL =
-  "https://playerservices.streamtheworld.com/api/livestream-redirect/RTE_RAIDIO_NA_GAELTACHTA.mp3";
 
 // Captured once at process startup so clients always see the exact loaded server version
 const SERVER_BUILD = computeBuildInfo({ rootDir: __dirname, filePath: __filename });
-let webBuildCache = { mtimeKey: "", id: SERVER_BUILD.id };
-function getWebBuildId() {
-  const indexPath = path.join(PUBLIC_DIR, "index.html");
-  const appJsPath = path.join(PUBLIC_DIR, "app.js");
-  const stylesPath = path.join(PUBLIC_DIR, "styles.css");
-  try {
-    const m1 = fs.statSync(indexPath).mtimeMs;
-    const m2 = fs.existsSync(appJsPath) ? fs.statSync(appJsPath).mtimeMs : 0;
-    const m3 = fs.existsSync(stylesPath) ? fs.statSync(stylesPath).mtimeMs : 0;
-    const mtimeKey = `${m1}:${m2}:${m3}`;
-    if (mtimeKey === webBuildCache.mtimeKey) return webBuildCache.id;
-    const latestFile = m2 >= m1 && m2 >= m3 ? appJsPath : m3 >= m1 ? stylesPath : indexPath;
-    const info = computeBuildInfo({
-      rootDir: __dirname,
-      filePath: latestFile,
-      dirtyScopePath: "public",
-      scopeToFileCommit: true,
-    });
-    webBuildCache = { mtimeKey, id: info.id };
-    return info.id;
-  } catch {
-    return SERVER_BUILD.id;
-  }
-}
-
-// Lightweight SSE live-reload for frontend edits in public/ (disabled in NODE_ENV=production)
-const liveReloadClients = new Set();
-let liveReloadDebounce = null;
-if (IS_MAIN_MODULE && !IS_PROD) {
-  try {
-    fs.watch(PUBLIC_DIR, { recursive: false }, (_eventType, fileName) => {
-      if (!fileName || !/\.(html|css|js)$/i.test(String(fileName))) return;
-      if (liveReloadDebounce) clearTimeout(liveReloadDebounce);
-      liveReloadDebounce = setTimeout(() => {
-        for (const client of liveReloadClients) {
-          try {
-            client.write("data: reload\n\n");
-          } catch {
-            liveReloadClients.delete(client);
-          }
-        }
-      }, 120);
-    });
-  } catch {}
-}
 
 // Track Gemini Flash-Lite token usage & enforce hard daily caps (persisted on /data when writable)
 function resolveGeminiUsagePath(fallbackDataDir) {
@@ -315,327 +262,6 @@ function recordGeminiUsage(usageMeta, route = "general") {
   } catch {}
 }
 
-const DEFAULT_LIVE_CHUNK_SEC = 14;
-const LIVE_SCRUB_WINDOW_SEC = 120; // Max scrub-back window behind live playback edge (~2 minutes)
-const MAX_LIVE_INFLIGHT_CHUNKS = 6; // Safety ceiling for unready chunks if upstream API stalls
-const LIVE_VIEWER_STALE_MS = 30000;
-const LIVE_IDLE_GRACE_MS = 15000;
-
-function getLiveFrontierCushionSec(chunkSec = liveDvr.chunkDurationSec) {
-  return (Number(chunkSec) || DEFAULT_LIVE_CHUNK_SEC) + 2;
-}
-
-function getLiveMaxChunksSafetyCap(chunkSec = liveDvr.chunkDurationSec) {
-  const sec = Math.max(8, Number(chunkSec) || DEFAULT_LIVE_CHUNK_SEC);
-  return Math.ceil((LIVE_SCRUB_WINDOW_SEC + getLiveFrontierCushionSec(sec)) / sec) + 2 + MAX_LIVE_INFLIGHT_CHUNKS;
-}
-
-function pruneLiveDvrWindow() {
-  const { bufferedSec } = getLiveReadyProgress();
-  const minRetainedSec = Math.max(0, bufferedSec - getLiveFrontierCushionSec() - LIVE_SCRUB_WINDOW_SEC);
-  let readyCount = 0;
-  for (const c of liveDvr.chunks) {
-    if (c.status === "ready") readyCount++;
-    else break;
-  }
-  while (
-    readyCount > 2 &&
-    liveDvr.chunks.length > 0 &&
-    liveDvr.chunks[0].status === "ready" &&
-    (Number(liveDvr.chunks[0].end) || 0) <= minRetainedSec
-  ) {
-    const evicted = liveDvr.chunks.shift();
-    readyCount--;
-    if (evicted) {
-      liveDvr.chunkBuffers.delete(evicted.seq);
-    }
-  }
-  const hardCap = getLiveMaxChunksSafetyCap();
-  while (liveDvr.chunks.length > hardCap) {
-    const evicted = liveDvr.chunks.shift();
-    if (evicted) {
-      liveDvr.chunkBuffers.delete(evicted.seq);
-    }
-  }
-}
-
-let liveStartInFlight = null;
-
-// Shared Multi-User Live RnaG DVR Session State (single upstream transcription shared across all listeners)
-const liveDvr = {
-  active: false,
-  asrEngine: "abair", // ABAIR v4 handles Irish ASR; Gemini handles Music Gate & English translation
-  geminiModel: "auto-lite",
-  abortController: null,
-  sessionId: 0,
-  startedAt: 0,
-  chunkDurationSec: DEFAULT_LIVE_CHUNK_SEC,
-  bytesPerSec: 20000, // 160 kbps MP3 = 20,000 bytes/sec
-  streamKey: "",
-  streamUrl: "",
-  streamTitle: "",
-  sessionAudioUrl: "",
-  timelineCursorSec: 0,
-  chunks: [], // { seq, id, start, end, audioUrl, status, ga, en, notes, ... }
-  chunkBuffers: new Map(), // seq -> { buffer: Buffer, start, end } (RAM ring buffer, zero disk I/O per listener)
-  chunkListeners: new Set(), // Audio stream callbacks notified when a chunk becomes ready or session stops
-  sseClients: new Map(), // res -> { cid, keepAlive }
-  viewers: new Map(), // clientId -> lastSeenMs
-  activeStreamSockets: new Map(), // clientId -> open audio socket count
-  activeSseSockets: new Map(), // clientId -> open SSE socket count
-  idleStopTimer: null,
-  viewerReaperTimer: null,
-  segments: [], // Normalized DVR segments compatible with the main player
-  localSilenceSkipped: 0,
-  lastError: null,
-  quotaExhausted: false,
-  statusMsg: "Idle",
-};
-
-function notifyLiveChunkListeners() {
-  for (const fn of liveDvr.chunkListeners) {
-    try {
-      fn();
-    } catch {}
-  }
-}
-
-function getLiveReadyProgress() {
-  let bufferedSec = 0;
-  let firstReadySeq = -1;
-  let latestReadySeq = -1;
-  for (const c of liveDvr.chunks) {
-    if (c.status !== "ready") break;
-    if (firstReadySeq === -1) firstReadySeq = c.seq;
-    latestReadySeq = c.seq;
-    bufferedSec = Math.max(bufferedSec, Number(c.end) || 0);
-  }
-  return {
-    bufferedSec: Number(bufferedSec.toFixed(2)),
-    firstReadySeq,
-    latestReadySeq,
-  };
-}
-
-function getLiveViewerCount() {
-  const unique = new Set();
-  const now = Date.now();
-  for (const [cid, lastSeen] of liveDvr.viewers) {
-    if (now - lastSeen <= LIVE_VIEWER_STALE_MS) {
-      unique.add(cid);
-    }
-  }
-  for (const [cid, sockCount] of liveDvr.activeStreamSockets) {
-    if (sockCount > 0) unique.add(cid);
-  }
-  for (const [cid, sseCount] of liveDvr.activeSseSockets) {
-    if (sseCount > 0) unique.add(cid);
-  }
-  return unique.size;
-}
-
-function isKnownLiveViewer(clientId) {
-  const cid = String(clientId || "").trim();
-  if (!cid) return false;
-  if ((liveDvr.activeStreamSockets.get(cid) || 0) > 0) return true;
-  if ((liveDvr.activeSseSockets.get(cid) || 0) > 0) return true;
-  const lastSeen = liveDvr.viewers.get(cid);
-  return Boolean(lastSeen && Date.now() - lastSeen <= LIVE_VIEWER_STALE_MS);
-}
-
-function buildLiveSnapshot() {
-  const prog = getLiveReadyProgress();
-  return {
-    active: liveDvr.active,
-    activeApi: liveDvr.currentActiveApi || "abair",
-    asrEngine: liveDvr.asrEngine,
-    sessionId: liveDvr.sessionId,
-    sessionAudioUrl: liveDvr.sessionAudioUrl,
-    chunkDurationSec: liveDvr.chunkDurationSec,
-    maxScrubWindowSec: LIVE_SCRUB_WINDOW_SEC,
-    localSilenceSkipped: liveDvr.localSilenceSkipped || 0,
-    viewerCount: getLiveViewerCount(),
-    firstReadySeq: prog.firstReadySeq,
-    latestReadySeq: prog.latestReadySeq,
-    bufferedSec: prog.bufferedSec,
-    statusMsg: liveDvr.statusMsg,
-    lastError: liveDvr.lastError,
-    quotaExhausted: Boolean(liveDvr.quotaExhausted),
-    geminiUsage,
-    chunks: liveDvr.chunks,
-  };
-}
-
-function broadcastLiveSse(eventName, payload) {
-  if (liveDvr.sseClients.size === 0) return;
-  const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
-  for (const [clientRes, meta] of liveDvr.sseClients) {
-    if (clientRes.writableEnded || clientRes.destroyed) {
-      if (typeof meta?.onClose === "function") {
-        meta.onClose();
-      } else {
-        if (meta?.keepAlive) clearInterval(meta.keepAlive);
-        liveDvr.sseClients.delete(clientRes);
-      }
-      continue;
-    }
-    try {
-      clientRes.write(frame);
-    } catch {
-      if (typeof meta?.onClose === "function") {
-        meta.onClose();
-      } else {
-        if (meta?.keepAlive) clearInterval(meta.keepAlive);
-        liveDvr.sseClients.delete(clientRes);
-      }
-    }
-  }
-}
-
-function broadcastLiveStatus() {
-  const prog = getLiveReadyProgress();
-  broadcastLiveSse("status", {
-    active: liveDvr.active,
-    activeApi: liveDvr.currentActiveApi || "abair",
-    sessionId: liveDvr.sessionId,
-    chunkDurationSec: liveDvr.chunkDurationSec,
-    maxScrubWindowSec: LIVE_SCRUB_WINDOW_SEC,
-    localSilenceSkipped: liveDvr.localSilenceSkipped || 0,
-    viewerCount: getLiveViewerCount(),
-    firstReadySeq: prog.firstReadySeq,
-    latestReadySeq: prog.latestReadySeq,
-    bufferedSec: prog.bufferedSec,
-    statusMsg: liveDvr.statusMsg,
-    lastError: liveDvr.lastError,
-    quotaExhausted: Boolean(liveDvr.quotaExhausted),
-    geminiUsage,
-  });
-}
-
-function broadcastLiveChunk(chunkMeta) {
-  pruneLiveDvrWindow();
-  const prog = getLiveReadyProgress();
-  const minRetainedSeq = liveDvr.chunks.length > 0 ? liveDvr.chunks[0].seq : 0;
-  broadcastLiveSse("chunk", {
-    sessionId: liveDvr.sessionId,
-    chunk: chunkMeta,
-    minRetainedSeq,
-    maxScrubWindowSec: LIVE_SCRUB_WINDOW_SEC,
-    activeApi: liveDvr.currentActiveApi || "abair",
-    localSilenceSkipped: liveDvr.localSilenceSkipped || 0,
-    viewerCount: getLiveViewerCount(),
-    firstReadySeq: prog.firstReadySeq,
-    latestReadySeq: prog.latestReadySeq,
-    bufferedSec: prog.bufferedSec,
-    statusMsg: liveDvr.statusMsg,
-    geminiUsage,
-  });
-}
-
-function touchLiveViewer(clientId) {
-  const cid = String(clientId || "").trim();
-  if (!cid) return;
-  liveDvr.viewers.set(cid, Date.now());
-  if (liveDvr.idleStopTimer) {
-    clearTimeout(liveDvr.idleStopTimer);
-    liveDvr.idleStopTimer = null;
-  }
-}
-
-function scheduleIdleStopIfNoViewers(graceMs = LIVE_IDLE_GRACE_MS) {
-  if (!liveDvr.active) return;
-  if (getLiveViewerCount() > 0) return;
-  if (graceMs <= 0) {
-    stopLiveDvr("Stopped (no active listeners)");
-    return;
-  }
-  if (liveDvr.idleStopTimer) return;
-  liveDvr.idleStopTimer = setTimeout(() => {
-    liveDvr.idleStopTimer = null;
-    if (liveDvr.active && getLiveViewerCount() === 0) {
-      stopLiveDvr("Stopped (no active listeners)");
-    }
-  }, graceMs);
-}
-
-function removeLiveViewer(clientId, { explicit = false } = {}) {
-  const cid = String(clientId || "").trim();
-  const prevCount = getLiveViewerCount();
-  if (cid) {
-    liveDvr.viewers.delete(cid);
-    if (explicit) {
-      liveDvr.activeStreamSockets.delete(cid);
-      liveDvr.activeSseSockets.delete(cid);
-    }
-  }
-  const nextCount = getLiveViewerCount();
-  if (liveDvr.active && nextCount > 0 && nextCount !== prevCount) {
-    broadcastLiveStatus();
-  }
-  scheduleIdleStopIfNoViewers(explicit ? 0 : LIVE_IDLE_GRACE_MS);
-}
-
-function startLiveViewerReaper() {
-  if (liveDvr.viewerReaperTimer) {
-    clearInterval(liveDvr.viewerReaperTimer);
-  }
-  liveDvr.viewerReaperTimer = setInterval(() => {
-    if (!liveDvr.active) {
-      clearInterval(liveDvr.viewerReaperTimer);
-      liveDvr.viewerReaperTimer = null;
-      return;
-    }
-    const prevCount = getLiveViewerCount();
-    const now = Date.now();
-    for (const [cid, lastSeen] of liveDvr.viewers) {
-      const hasSocket =
-        (liveDvr.activeStreamSockets.get(cid) || 0) > 0 ||
-        (liveDvr.activeSseSockets.get(cid) || 0) > 0;
-      if (!hasSocket && now - lastSeen > LIVE_VIEWER_STALE_MS) {
-        liveDvr.viewers.delete(cid);
-      }
-    }
-    const nextCount = getLiveViewerCount();
-    if (nextCount > 0 && nextCount !== prevCount) {
-      broadcastLiveStatus();
-    }
-    if (nextCount === 0) {
-      scheduleIdleStopIfNoViewers(LIVE_IDLE_GRACE_MS);
-    }
-  }, 10000);
-}
-
-function stopLiveDvr(reason = "Stopped") {
-  liveDvr.active = false;
-  if (liveDvr.idleStopTimer) {
-    clearTimeout(liveDvr.idleStopTimer);
-    liveDvr.idleStopTimer = null;
-  }
-  if (liveDvr.viewerReaperTimer) {
-    clearInterval(liveDvr.viewerReaperTimer);
-    liveDvr.viewerReaperTimer = null;
-  }
-  if (liveDvr.abortController) {
-    try {
-      liveDvr.abortController.abort();
-    } catch {}
-    liveDvr.abortController = null;
-  }
-  liveDvr.statusMsg = reason;
-  broadcastLiveSse("stop", {
-    active: false,
-    sessionId: liveDvr.sessionId,
-    statusMsg: reason,
-    lastError: liveDvr.lastError,
-    quotaExhausted: Boolean(liveDvr.quotaExhausted),
-  });
-  liveDvr.viewers.clear();
-  liveDvr.activeStreamSockets.clear();
-  liveDvr.activeSseSockets.clear();
-  liveDvr.chunkBuffers.clear();
-  notifyLiveChunkListeners();
-}
-
 function isAbairQuotaOrAuthError(status, message = "", data = null) {
   const combined = `${message || ""} ${data?.message || ""} ${data?.error || ""} ${data?.detail || ""}`.toLowerCase();
   if (status === 402 || status === 429) return true;
@@ -708,190 +334,7 @@ function isLikelyMusicOrNoiseHallucination(rawText) {
   return false;
 }
 
-// Align MP3 buffer to nearest MPEG Audio frame sync word (0xFF 0xE0..0xFF)
-function alignMp3Frame(buf) {
-  for (let i = 0; i < Math.min(buf.length - 2, 2048); i++) {
-    if (buf[i] === 0xff && (buf[i + 1] & 0xe0) === 0xe0) {
-      return buf.subarray(i);
-    }
-  }
-  return buf;
-}
-
-const MP3_MPEG1_BITRATES = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
-const MP3_MPEG2_BITRATES = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
-const MP3_SAMPLE_RATES = {
-  3: [44100, 48000, 32000],
-  2: [22050, 24000, 16000],
-  0: [11025, 12000, 8000],
-};
-
-function readMp3Bits(buf, byteStart, bitOffset, bitLen) {
-  let val = 0;
-  for (let i = 0; i < bitLen; i++) {
-    const absBit = bitOffset + i;
-    const byteIdx = byteStart + (absBit >> 3);
-    const bitInByte = 7 - (absBit & 7);
-    val = (val << 1) | ((buf[byteIdx] >> bitInByte) & 1);
-  }
-  return val;
-}
-
-function parseMp3FrameHeader(buf, offset) {
-  if (offset + 4 > buf.length) return null;
-  if (buf[offset] !== 0xff || (buf[offset + 1] & 0xe0) !== 0xe0) return null;
-  const b1 = buf[offset + 1];
-  const b2 = buf[offset + 2];
-  const b3 = buf[offset + 3];
-  const versionBits = (b1 >> 3) & 0x03;
-  const layerBits = (b1 >> 1) & 0x03;
-  const protectionBit = b1 & 0x01;
-  const brIdx = (b2 >> 4) & 0x0f;
-  const srIdx = (b2 >> 2) & 0x03;
-  const padding = (b2 >> 1) & 0x01;
-  const chMode = (b3 >> 6) & 0x03;
-  if (versionBits === 1 || layerBits !== 1 || brIdx === 0 || brIdx === 15 || srIdx === 3) {
-    return null;
-  }
-  const isMpeg1 = versionBits === 3;
-  const brKbps = (isMpeg1 ? MP3_MPEG1_BITRATES : MP3_MPEG2_BITRATES)[brIdx];
-  const sr = MP3_SAMPLE_RATES[versionBits][srIdx];
-  const frameLen = Math.floor(((isMpeg1 ? 144 : 72) * brKbps * 1000) / sr) + padding;
-  if (frameLen < 24) return null;
-  return { isMpeg1, protectionBit, chMode, frameLen, sr };
-}
-
-// Extract one complete MP3 chunk cut strictly on MPEG audio frame boundaries so any subset of chunks
-// concatenates gaplessly for late-joining listeners without audio glitches or timestamp drift.
-function extractCompleteMp3Slice(pendingBuf, targetBytes, fallbackDurationSec) {
-  let firstPos = -1;
-  const maxScan = Math.min(pendingBuf.length - 4, 8192);
-  for (let i = 0; i <= maxScan; i++) {
-    const hdr = parseMp3FrameHeader(pendingBuf, i);
-    if (!hdr) continue;
-    if (i + hdr.frameLen + 4 <= pendingBuf.length && parseMp3FrameHeader(pendingBuf, i + hdr.frameLen)) {
-      firstPos = i;
-      break;
-    }
-  }
-
-  if (firstPos === -1) {
-    if (pendingBuf.length >= targetBytes + 8192) {
-      return {
-        slice: Buffer.from(pendingBuf.subarray(0, targetBytes)),
-        rest: pendingBuf.subarray(targetBytes),
-        durationSec: fallbackDurationSec,
-      };
-    }
-    return null;
-  }
-
-  let pos = firstPos;
-  let totalDurSec = 0;
-  let frames = 0;
-  const targetEnd = firstPos + targetBytes;
-
-  while (pos + 4 <= pendingBuf.length) {
-    const hdr = parseMp3FrameHeader(pendingBuf, pos);
-    if (!hdr) {
-      pos++;
-      continue;
-    }
-    if (pos + hdr.frameLen > pendingBuf.length) {
-      // Wait for the rest of this boundary frame before slicing
-      return null;
-    }
-    pos += hdr.frameLen;
-    totalDurSec += (hdr.isMpeg1 ? 1152 : 576) / hdr.sr;
-    frames++;
-    if (pos >= targetEnd) {
-      return {
-        slice: Buffer.from(pendingBuf.subarray(firstPos, pos)),
-        rest: pendingBuf.subarray(pos),
-        durationSec: frames > 0 ? Number(totalDurSec.toFixed(3)) : fallbackDurationSec,
-      };
-    }
-  }
-  return null;
-}
-
-// Zero-dependency local dead-air detector using MPEG Layer III side-info global_gain & part2_3_length.
-// Skips silent chunks before calling Gemini Music Gate or ABAIR (0 API tokens).
-function detectMp3SilenceLocal(buf) {
-  const t0 = Date.now();
-  let i = 0;
-  if (buf.length >= 10 && buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
-    const tagSize =
-      ((buf[6] & 0x7f) << 21) |
-      ((buf[7] & 0x7f) << 14) |
-      ((buf[8] & 0x7f) << 7) |
-      (buf[9] & 0x7f);
-    i = Math.min(buf.length, 10 + tagSize);
-  }
-
-  const frameGains = [];
-  let locked = false;
-  while (i + 4 <= buf.length) {
-    const hdr = parseMp3FrameHeader(buf, i);
-    if (!hdr) {
-      locked = false;
-      i++;
-      continue;
-    }
-    if (i + hdr.frameLen > buf.length) break;
-    if (!locked && i + hdr.frameLen + 4 <= buf.length && !parseMp3FrameHeader(buf, i + hdr.frameLen)) {
-      i++;
-      continue;
-    }
-    locked = true;
-
-    const sideStart = i + 4 + (hdr.protectionBit === 0 ? 2 : 0);
-    const nCh = hdr.chMode === 3 ? 1 : 2;
-    const nGr = hdr.isMpeg1 ? 2 : 1;
-    const grBits = hdr.isMpeg1 ? 59 : 63;
-    let bitPos = hdr.isMpeg1 ? (nCh === 1 ? 18 : 20) : (nCh === 1 ? 9 : 10);
-    const sideBytes = hdr.isMpeg1 ? (nCh === 1 ? 17 : 32) : (nCh === 1 ? 9 : 17);
-
-    if (sideStart + sideBytes <= buf.length) {
-      let maxEffGain = 0;
-      for (let gr = 0; gr < nGr; gr++) {
-        for (let ch = 0; ch < nCh; ch++) {
-          const part23 = readMp3Bits(buf, sideStart, bitPos, 12);
-          const bigVal = readMp3Bits(buf, sideStart, bitPos + 12, 9);
-          const gGain = readMp3Bits(buf, sideStart, bitPos + 21, 8);
-          bitPos += grBits;
-          const eff = part23 <= 12 && bigVal === 0 ? 0 : gGain;
-          if (eff > maxEffGain) maxEffGain = eff;
-        }
-      }
-      frameGains.push(maxEffGain);
-    }
-    i += hdr.frameLen;
-  }
-
-  if (frameGains.length < 10) {
-    return { isSilent: false, frames: frameGains.length, p95: 0, activeRatio: 1, elapsedMs: Date.now() - t0 };
-  }
-
-  const ACTIVE_GAIN_THRESHOLD = 125;
-  const sorted = [...frameGains].sort((a, b) => a - b);
-  const p95 = sorted[Math.floor(sorted.length * 0.95)];
-  let activeFrames = 0;
-  for (let k = 0; k < frameGains.length; k++) {
-    if (frameGains[k] >= ACTIVE_GAIN_THRESHOLD) activeFrames++;
-  }
-  const activeRatio = activeFrames / frameGains.length;
-  const isSilent = p95 < ACTIVE_GAIN_THRESHOLD && activeRatio < 0.06;
-  return {
-    isSilent,
-    frames: frameGains.length,
-    p95,
-    activeRatio: Number(activeRatio.toFixed(3)),
-    elapsedMs: Date.now() - t0,
-  };
-}
-
-async function recognizeLiveChunkWithAbair(audioBuffer, fileName, abairKey, mimeType = "audio/mpeg") {
+async function recognizeAudioWithAbair(audioBuffer, fileName, abairKey, mimeType = "audio/aac") {
   const t0 = Date.now();
   for (let attempt = 0; attempt < 2; attempt++) {
     const form = new FormData();
@@ -1108,370 +551,8 @@ export function safeParseGeminiJson(rawText, fallback = {}) {
   }
 }
 
-// Fast, low-token Gemini gatekeeper: detects whether an audio slice has spoken Irish vs music/silence/English
-async function detectSpokenIrishWithGemini(mp3Buffer, preferredModel = "auto-lite") {
-  if (!GEMINI_API_KEY) {
-    throw new Error("Missing GEMINI_API_KEY in server .env");
-  }
-  const t0 = Date.now();
-  try {
-    const audioB64 = mp3Buffer.toString("base64");
-    const json = await callGeminiGenerateContent(
-      GEMINI_API_KEY,
-      {
-        contents: [
-          {
-            parts: [
-              {
-                inlineData: {
-                  mimeType: "audio/mp3",
-                  data: audioB64,
-                },
-              },
-              {
-                text:
-                  `Classify this short Irish radio clip.\n` +
-                  `Set "hasSpokenIrish": true if a human is SPEAKING Irish (Gaeilge) talk/news/interview/announcement (even with quiet background music or occasional English names).\n` +
-                  `Set "hasSpokenIrish": false ONLY if it is singing/song lyrics, instrumental music, a musical jingle without speech, silence, or purely spoken English.\n` +
-                  `Return ONLY valid JSON: {"hasSpokenIrish": boolean, "category": "spoken_irish" | "music" | "spoken_english" | "silence"}`,
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: "application/json",
-          temperature: 0.0,
-          maxOutputTokens: 200,
-        },
-      },
-      preferredModel
-    );
-    const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
-    const parsed = safeParseGeminiJson(rawText, { hasSpokenIrish: true, category: "spoken_irish" });
-    const category = String(parsed.category || (parsed.hasSpokenIrish === false ? "music" : "spoken_irish"));
-    const hasSpokenIrish =
-      parsed.hasSpokenIrish !== false && !["music", "silence", "spoken_english"].includes(category);
-    return {
-      hasSpokenIrish,
-      category,
-      elapsedMs: Date.now() - t0,
-    };
-  } catch (e) {
-    console.warn("Gemini music gate error (forwarding to ABAIR):", e.message);
-    return { hasSpokenIrish: true, category: "gate_fallback", elapsedMs: Date.now() - t0 };
-  }
-}
-
-async function processLiveChunk(sessionId, seq, rawBuffer, startSec, endSec, queueRef = null) {
-  if (!liveDvr.active || liveDvr.sessionId !== sessionId) return;
-
-  const fileName = `rnag_live_${sessionId}_${seq}.mp3`;
-  const aligned = alignMp3Frame(rawBuffer);
-  let audioReleased = false;
-  const appendReadyAudio = () => {
-    if (!audioReleased && liveDvr.active && liveDvr.sessionId === sessionId) {
-      audioReleased = true;
-      liveDvr.chunkBuffers.set(seq, { buffer: aligned, start: startSec, end: endSec });
-      notifyLiveChunkListeners();
-    }
-  };
-
-  const audioUrl = liveDvr.sessionAudioUrl;
-  const clockTime = new Date().toLocaleTimeString("en-IE", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-
-  const engineLabel = "ABAIR API";
-  const showShort = (liveDvr.streamTitle || "RnaG").slice(0, 32);
-  const chunkMeta = {
-    seq,
-    id: seq + 1,
-    start: Number(startSec.toFixed(2)),
-    end: Number(endSec.toFixed(2)),
-    audioUrl,
-    status: "checking",
-    section: `🔴 ${showShort} · ${clockTime} · ${engineLabel}`,
-    ga: "🎧 Ag éisteacht leis an aer...",
-    en: "Listening for spoken Irish...",
-    notes: [],
-  };
-  liveDvr.chunks.push(chunkMeta);
-
-  // Rolling window capped to ~2 min behind the live playback frontier (+ hard safety cap)
-  pruneLiveDvrWindow();
-
-  const runApiTask = async () => {
-    if (
-      !liveDvr.active ||
-      liveDvr.sessionId !== sessionId ||
-      liveDvr.quotaExhausted ||
-      !liveDvr.chunks.includes(chunkMeta)
-    ) {
-      return;
-    }
-    liveDvr.statusMsg = `Checking Chunk #${seq + 1} (${Math.round(startSec)}s–${Math.round(endSec)}s)...`;
-    broadcastLiveStatus();
-    try {
-    // Local dead-air / silence pre-check: skips silent chunks with 0 Gemini and 0 ABAIR tokens
-    const localSilence = detectMp3SilenceLocal(aligned);
-    if (localSilence.isSilent) {
-      liveDvr.currentActiveApi = "local";
-      liveDvr.localSilenceSkipped = (liveDvr.localSilenceSkipped || 0) + 1;
-      chunkMeta.isMusic = true;
-      chunkMeta.ga = "🎵 Ceol";
-      chunkMeta.en = "Music";
-      chunkMeta.notes = [];
-      chunkMeta.asrMs = localSilence.elapsedMs;
-      chunkMeta.section = `🔴 ${showShort} · ${clockTime} (Local Silence Gate · 0 tok)`;
-      chunkMeta.status = "ready";
-      liveDvr.statusMsg = `Local silence gate skipped Chunk #${seq + 1} (0 API tokens)`;
-      appendReadyAudio();
-      broadcastLiveChunk(chunkMeta);
-      return;
-    }
-
-    // Gate with Gemini first so music/silence/English spends 0 ABAIR tokens!
-    liveDvr.currentActiveApi = "gemini";
-    liveDvr.statusMsg = `🎵 Checking Chunk #${seq + 1} (${Math.round(startSec)}s–${Math.round(endSec)}s) via Gemini Music Gate...`;
-    broadcastLiveStatus();
-    const gate = await detectSpokenIrishWithGemini(aligned, liveDvr.geminiModel);
-    if (!liveDvr.active || liveDvr.sessionId !== sessionId) return;
-
-    if (!gate.hasSpokenIrish) {
-      liveDvr.currentActiveApi = "gemini";
-      chunkMeta.isMusic = true;
-      chunkMeta.ga =
-        gate.category === "spoken_english"
-          ? "🗣️ (Spoken English — skipped)"
-          : "🎵 Ceol";
-      chunkMeta.en =
-        gate.category === "spoken_english"
-          ? "(Spoken English on air)"
-          : "Music";
-      chunkMeta.notes = [];
-      chunkMeta.asrMs = gate.elapsedMs;
-      chunkMeta.section = `🔴 ${showShort} · ${clockTime} (Gemini Gate: ${gate.category})`;
-      chunkMeta.status = "ready";
-      liveDvr.statusMsg = `🎵 Gemini detected ${gate.category} on Chunk #${seq + 1}`;
-      appendReadyAudio();
-      broadcastLiveChunk(chunkMeta);
-      return;
-    }
-    liveDvr.currentActiveApi = "abair";
-    chunkMeta.status = "transcribing";
-    chunkMeta.ga = `🎙️ Ag aithint Gaeilge bheo (${engineLabel})...`;
-    chunkMeta.en = "⏳ Transcribing live speech...";
-    liveDvr.statusMsg = `🎙️ Spoken Irish detected — transcribing Chunk #${seq + 1} via ABAIR API...`;
-    broadcastLiveStatus();
-
-    const asr = await recognizeLiveChunkWithAbair(aligned, fileName, ABAIR_API_KEY);
-    if (!liveDvr.active || liveDvr.sessionId !== sessionId) return;
-
-    const isSilence = isLikelyMusicOrNoiseHallucination(asr.text);
-    const gaText = isSilence ? "🎵 Ceol" : asr.text;
-    let enText = "";
-    let notes = [];
-
-    if (!isSilence) {
-      const [translated] = await translateSegmentsBatch(
-        [{ id: seq + 1, start: startSec, end: endSec, ga: gaText, en: "", notes: [] }]
-      );
-      enText = translated?.en || "";
-      notes = translated?.notes || [];
-    } else {
-      enText = "Music";
-    }
-
-    chunkMeta.isMusic = isSilence;
-    chunkMeta.ga = gaText;
-    chunkMeta.en = enText;
-    chunkMeta.notes = notes;
-    chunkMeta.asrMs = asr.elapsedMs;
-    chunkMeta.section = `🔴 ${showShort} · ${clockTime} (ABAIR ${(asr.elapsedMs / 1000).toFixed(1)}s)`;
-    chunkMeta.status = "ready";
-    liveDvr.statusMsg = `Live stream active (ABAIR API) · Chunk #${seq + 1} ready in ${(asr.elapsedMs / 1000).toFixed(1)}s`;
-    appendReadyAudio();
-    broadcastLiveChunk(chunkMeta);
-  } catch (err) {
-    const isQuotaStop = Boolean(err?.isQuotaError) || isAbairQuotaOrAuthError(err?.httpStatus, err?.message);
-    if (isQuotaStop && liveDvr.asrEngine === "abair") {
-      const idx = liveDvr.chunks.indexOf(chunkMeta);
-      if (idx !== -1) liveDvr.chunks.splice(idx, 1);
-      liveDvr.quotaExhausted = true;
-      liveDvr.lastError = err.message;
-      invalidateAbairStatusCache();
-      stopLiveDvr(`Stopped: ABAIR quota/key limit reached (${err.message})`);
-      console.warn(`Live DVR stopped immediately due to ABAIR quota/auth error: ${err.message}`);
-      return;
-    }
-    chunkMeta.isMusic = true;
-    chunkMeta.ga = "🎵 Ceol";
-    chunkMeta.en = "Music";
-    liveDvr.lastError = err.message;
-    chunkMeta.status = "ready";
-    liveDvr.statusMsg = `ASR warning on chunk #${seq + 1}: ${err.message}`;
-    appendReadyAudio();
-    broadcastLiveChunk(chunkMeta);
-  } finally {
-    // Only release audio bytes into the playable HTTP stream once this chunk's transcript/translation/card is ready
-    if (!liveDvr.quotaExhausted) {
-      appendReadyAudio();
-    }
-  }
-  };
-
-  if (queueRef) {
-    queueRef.pending = (queueRef.pending || 0) + 1;
-    const task = queueRef.current
-      .catch(() => {})
-      .then(runApiTask)
-      .catch((err) => {
-        console.warn(`Live chunk #${seq + 1} task error:`, err?.message || err);
-      })
-      .finally(() => {
-        queueRef.pending = Math.max(0, (queueRef.pending || 1) - 1);
-      });
-    queueRef.current = task;
-    await task;
-  } else {
-    await runApiTask();
-  }
-}
-
-async function startLiveDvrStream({
-  asrEngine = "abair",
-  geminiModel = "auto-lite",
-  chunkDurationSec = DEFAULT_LIVE_CHUNK_SEC,
-  streamKey = "live-rnag",
-  streamUrl = RNAG_LIVE_MP3_URL,
-  streamTitle = "RTÉ Raidió na Gaeltachta Beo",
-  initialClientId = "",
-}) {
-  stopLiveDvr();
-
-  const sessionId = Date.now();
-  const abortController = new AbortController();
-  liveDvr.active = true;
-  liveDvr.asrEngine = asrEngine;
-  liveDvr.geminiModel = geminiModel;
-  liveDvr.abortController = abortController;
-  liveDvr.sessionId = sessionId;
-  liveDvr.startedAt = Date.now();
-  liveDvr.chunkDurationSec = chunkDurationSec;
-  liveDvr.bytesPerSec = 20000;
-  liveDvr.streamKey = streamKey;
-  liveDvr.streamUrl = streamUrl;
-  liveDvr.streamTitle = streamTitle;
-  liveDvr.sessionAudioUrl = `/api/live/stream.mp3?sid=${sessionId}`;
-  liveDvr.timelineCursorSec = 0;
-  liveDvr.chunks = [];
-  liveDvr.chunkBuffers = new Map();
-  liveDvr.localSilenceSkipped = 0;
-  liveDvr.lastError = null;
-  liveDvr.quotaExhausted = false;
-  liveDvr.statusMsg = `Connecting to ${streamTitle}...`;
-  if (initialClientId) {
-    touchLiveViewer(initialClientId);
-  }
-  startLiveViewerReaper();
-  broadcastLiveStatus();
-
-  (async () => {
-    try {
-      const res = await fetch(streamUrl, {
-        signal: abortController.signal,
-        headers: {
-          "User-Agent": "IrishRadioSubtitleDVR/1.0",
-          "Icy-MetaData": "0",
-        },
-      });
-      if (!res.ok || !res.body) {
-        throw new Error(`Stream returned HTTP ${res.status}`);
-      }
-
-      // Live Icecast streams send icy-br (e.g. 160 kbps = 20,000 B/s)
-      const icyBr = Number(res.headers.get("icy-br") || 160);
-      const bytesPerSec = Math.round((icyBr * 1000) / 8) || 20000;
-      liveDvr.bytesPerSec = bytesPerSec;
-      const targetChunkBytes = bytesPerSec * chunkDurationSec;
-
-      liveDvr.statusMsg = `Connected to ${streamTitle} (${icyBr} kbps MP3) — streaming live buffer...`;
-
-      const pendingParts = [];
-      let pendingLen = 0;
-      let seq = 0;
-      const connectedAt = Date.now();
-      let drainInitialBurst = true;
-      const chunkQueue = { current: Promise.resolve(), pending: 0 };
-
-      for await (const part of res.body) {
-        if (!liveDvr.active || liveDvr.sessionId !== sessionId) break;
-        const buf = Buffer.from(part);
-
-        // StreamTheWorld CDNs immediately flush ~11s+ of stale ring-buffer audio during the first ~900ms of TCP connect.
-        // Drain until >= 1150ms elapsed so live audio & subtitles start cleanly on what is airing NOW.
-        if (drainInitialBurst) {
-          if (Date.now() - connectedAt < 1150) {
-            continue;
-          }
-          drainInitialBurst = false;
-        }
-
-        pendingParts.push(buf);
-        pendingLen += buf.length;
-
-        if (pendingLen < targetChunkBytes) continue;
-        let pending = pendingParts.length === 1 ? pendingParts[0] : Buffer.concat(pendingParts, pendingLen);
-        pendingParts.length = 0;
-        pendingLen = 0;
-
-        while (pending.length >= targetChunkBytes) {
-          if (!liveDvr.active || liveDvr.sessionId !== sessionId) break;
-          const extracted = extractCompleteMp3Slice(pending, targetChunkBytes, chunkDurationSec);
-          if (!extracted) break;
-          pending = extracted.rest;
-          if (chunkQueue.pending >= MAX_LIVE_INFLIGHT_CHUNKS) {
-            console.warn(
-              `Live DVR backlog cap reached (${chunkQueue.pending} queued chunks) — dropping stale chunk to protect RAM.`
-            );
-            continue;
-          }
-          const currentSeq = seq++;
-          const startSec = liveDvr.timelineCursorSec;
-          const endSec = Number((startSec + extracted.durationSec).toFixed(3));
-          liveDvr.timelineCursorSec = endSec;
-          processLiveChunk(sessionId, currentSeq, extracted.slice, startSec, endSec, chunkQueue).catch((err) => {
-            console.warn(`Live DVR chunk #${currentSeq + 1} rejected:`, err?.message || err);
-          });
-        }
-
-        if (pending.length > 0) {
-          pendingParts.push(pending);
-          pendingLen = pending.length;
-        }
-      }
-      if (liveDvr.active && liveDvr.sessionId === sessionId) {
-        stopLiveDvr("Live stream ended");
-      }
-    } catch (err) {
-      if (err.name !== "AbortError") {
-        console.error("Live RnaG stream error:", err.message);
-        liveDvr.lastError = err.message;
-        stopLiveDvr(`Stream disconnected: ${err.message}`);
-      }
-    }
-  })();
-}
-
 const MIME_TYPES = {
-  ".html": "text/html; charset=utf-8",
   ".json": "application/json; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".srt": "text/plain; charset=utf-8",
 };
 
 const ABAIR_STATUS_CACHE_TTL_MS = 15000;
@@ -2005,7 +1086,7 @@ async function transcribeAndCacheAd({ adId = "", tlenMs = 0, rawAudioBuf }) {
       const idx = cursor++;
       const sl = slices[idx];
       try {
-        const asr = await recognizeLiveChunkWithAbair(
+        const asr = await recognizeAudioWithAbair(
           sl.audioBytes,
           `rnag_ad_${Date.now()}_${idx}.aac`,
           ABAIR_API_KEY,
@@ -2340,13 +1421,11 @@ const server = http.createServer(async (req, res) => {
       if (APP_SECRET) {
         return sendJson(res, 200, { ok: true });
       }
+      const presence = pruneHlsPresence();
       return sendJson(res, 200, {
         ok: true,
         uptimeSec: Math.round(process.uptime()),
-        liveActive: liveDvr.active,
-        liveViewers: getLiveViewerCount(),
-        maxLiveViewers: MAX_LIVE_VIEWERS,
-        liveBufferedChunks: liveDvr.chunkBuffers.size,
+        activeListeners: presence.activeListeners,
         memoryRssMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
       });
     }
@@ -2359,7 +1438,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 401, { error: "Unauthorized: missing or invalid X-App-Secret" });
     }
 
-    // Block browser cross-site simple-POST CSRF on state-changing API routes when APP_SECRET is not set
+    // Block cross-site CSRF on state-changing API routes when APP_SECRET is not set
     if (!APP_SECRET && req.method !== "GET" && req.method !== "HEAD" && isCrossSiteBrowserRequest(req)) {
       return sendJson(res, 403, { error: "Cross-site requests are not allowed" });
     }
@@ -2368,34 +1447,6 @@ const server = http.createServer(async (req, res) => {
     const activePublisherBuild = getActivePublisherBuild();
     if (activePublisherBuild) {
       res.setHeader("X-Publisher-Build", activePublisherBuild);
-    }
-
-    if (req.method === "GET" && urlPath === "/api/dev/reload") {
-      if (IS_PROD) {
-        res.writeHead(204, getBaseSecurityHeaders());
-        res.end();
-        return;
-      }
-      res.writeHead(
-        200,
-        getBaseSecurityHeaders({
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-cache, no-store, must-revalidate",
-          "Connection": "keep-alive",
-          "X-Accel-Buffering": "no",
-        })
-      );
-      res.write(": connected\n\n");
-      liveReloadClients.add(res);
-      const keepAlive = setInterval(() => {
-        if (res.writableEnded || res.destroyed) return;
-        try { res.write(": ping\n\n"); } catch {}
-      }, 25000);
-      req.on("close", () => {
-        clearInterval(keepAlive);
-        liveReloadClients.delete(res);
-      });
-      return;
     }
 
     // 0. Server configuration status (booleans only — keys stay on backend)
@@ -2413,13 +1464,9 @@ const server = http.createServer(async (req, res) => {
         hasAbairKey: Boolean(ABAIR_API_KEY),
         hasGeminiKey: Boolean(GEMINI_API_KEY),
         allowPublicTranscribe: ALLOW_PUBLIC_TRANSCRIBE,
-        enableLiveDvr: ENABLE_LIVE_DVR,
-        devReload: !IS_PROD,
-        maxLiveViewers: MAX_LIVE_VIEWERS,
         serverBuild: SERVER_BUILD.id,
         serverStartedAtMs: SERVER_BUILD.startedAtMs,
         publisherBuild: activePublisherBuild || null,
-        webBuild: getWebBuildId(),
       });
     }
 
@@ -2572,407 +1619,6 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, result, { "Cache-Control": "no-store" });
     }
 
-    // 0b. Shared Multi-User Live RnaG DVR Buffer Endpoints (disabled in production by default)
-    if (urlPath.startsWith("/api/live/")) {
-      if (!ENABLE_LIVE_DVR) {
-        return sendJson(res, 404, { error: "Web Live DVR is disabled on this server." });
-      }
-    }
-
-    if (req.method === "POST" && urlPath === "/api/live/start") {
-      const rl = checkRateLimit("live_start", getClientIp(req), 25, 60000);
-      if (!rl.ok) {
-        return sendJson(
-          res,
-          429,
-          { error: `Too many requests. Try again in ${rl.retryAfterSec}s.` },
-          { "Retry-After": String(rl.retryAfterSec) }
-        );
-      }
-      const isAdminAuthorized = isAdminRequest(req);
-      if (IS_PROD && !ALLOW_PUBLIC_TRANSCRIBE && !isAdminAuthorized) {
-        return sendJson(res, 403, { error: "Live DVR transcription is disabled on public read-only servers." });
-      }
-      if (!hasJsonContentType(req)) {
-        return sendJson(res, 415, { error: "Content-Type must be application/json" });
-      }
-      const {
-        clientId = "",
-        geminiModel = "auto-lite",
-        chunkDurationSec = 0,
-      } = await readJsonBody(req, 16 * 1024);
-      const cid =
-        String(clientId || "").trim().slice(0, 128) ||
-        `anon_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      if (!isKnownLiveViewer(cid) && getLiveViewerCount() >= MAX_LIVE_VIEWERS) {
-        return sendJson(res, 503, {
-          error: `Live broadcast is at capacity (${MAX_LIVE_VIEWERS} listeners). Please try again shortly.`,
-        });
-      }
-      const targetStreamKey = "live-rnag";
-
-      // Serialize concurrent start attempts so simultaneous clicks share one upstream session
-      while (liveStartInFlight) {
-        try {
-          await liveStartInFlight;
-        } catch {}
-      }
-
-      if (liveDvr.active && liveDvr.streamKey === targetStreamKey) {
-        const prevCount = getLiveViewerCount();
-        touchLiveViewer(cid);
-        if (getLiveViewerCount() !== prevCount) {
-          broadcastLiveStatus();
-        }
-        return sendJson(res, 200, {
-          active: true,
-          joinedExisting: true,
-          clientId: cid,
-          asrEngine: liveDvr.asrEngine,
-          sessionId: liveDvr.sessionId,
-          chunkDurationSec: liveDvr.chunkDurationSec,
-          maxScrubWindowSec: LIVE_SCRUB_WINDOW_SEC,
-          viewerCount: getLiveViewerCount(),
-          statusMsg: liveDvr.statusMsg,
-        });
-      }
-
-      // Always use ABAIR for Irish ASR; Gemini is used only for Music Gate and English translation.
-      // Only admins (or non-prod local dev) may override default chunk duration or Gemini model.
-      const asrEngine = "abair";
-      const allowCostOverrides = !IS_PROD || isAdminAuthorized;
-      const requestedChunkSec = Number(chunkDurationSec);
-      const effectiveChunkSec =
-        allowCostOverrides && Number.isFinite(requestedChunkSec) && requestedChunkSec >= 8 && requestedChunkSec <= 20
-          ? Math.round(requestedChunkSec)
-          : DEFAULT_LIVE_CHUNK_SEC;
-      if (!GEMINI_API_KEY) {
-        return sendJson(res, 500, {
-          error: "Missing GEMINI_API_KEY in .env on the server. Add GEMINI_API_KEY and restart the server.",
-        });
-      }
-      if (!ABAIR_API_KEY) {
-        return sendJson(res, 500, {
-          error: "Missing ABAIR_KEY in .env on the server. Add ABAIR_KEY and restart the server.",
-        });
-      }
-
-      const safeGeminiModel = allowCostOverrides ? sanitizeGeminiModel(geminiModel) : "auto-lite";
-
-      let startError = null;
-      liveStartInFlight = (async () => {
-        const minTokens = Math.max(512, effectiveChunkSec * 64);
-        const quotaCheck = await checkAbairQuotaAvailable(ABAIR_API_KEY, minTokens);
-        if (!quotaCheck.ok) {
-          startError = {
-            status: quotaCheck.status || 429,
-            body: { error: quotaCheck.error, quotaExhausted: true },
-          };
-          return;
-        }
-        await startLiveDvrStream({
-          asrEngine,
-          geminiModel: safeGeminiModel,
-          chunkDurationSec: effectiveChunkSec,
-          streamKey: targetStreamKey,
-          streamUrl: RNAG_LIVE_MP3_URL,
-          streamTitle: "RTÉ Raidió na Gaeltachta Beo",
-          initialClientId: cid,
-        });
-      })();
-
-      try {
-        await liveStartInFlight;
-      } finally {
-        liveStartInFlight = null;
-      }
-
-      if (startError) {
-        return sendJson(res, startError.status, startError.body);
-      }
-
-      return sendJson(res, 200, {
-        active: liveDvr.active,
-        joinedExisting: false,
-        clientId: cid,
-        asrEngine: liveDvr.asrEngine,
-        sessionId: liveDvr.sessionId,
-        chunkDurationSec: liveDvr.chunkDurationSec,
-        maxScrubWindowSec: LIVE_SCRUB_WINDOW_SEC,
-        viewerCount: getLiveViewerCount(),
-        statusMsg: liveDvr.statusMsg,
-      });
-    }
-
-    if (req.method === "POST" && urlPath === "/api/live/stop") {
-      const rl = checkRateLimit("live_stop", getClientIp(req), 30, 60000);
-      if (!rl.ok) {
-        return sendJson(
-          res,
-          429,
-          { error: `Too many requests. Try again in ${rl.retryAfterSec}s.` },
-          { "Retry-After": String(rl.retryAfterSec) }
-        );
-      }
-      let body = {};
-      try {
-        body = await readJsonBody(req);
-      } catch {}
-      const cid = String(parsedUrl.searchParams.get("cid") || body.clientId || "").trim();
-      const isUnload = parsedUrl.searchParams.get("unload") === "1" || Boolean(body.unload);
-      const isExplicit = !isUnload && body.explicit !== false;
-      const forceStop = Boolean(body.force);
-      const isAdminAuthorized = isAdminRequest(req);
-
-      if (forceStop) {
-        if (isAdminAuthorized || getLiveViewerCount() <= 1) {
-          stopLiveDvr("Stopped");
-        } else if (cid) {
-          removeLiveViewer(cid, { explicit: isExplicit });
-        } else {
-          return sendJson(res, 403, { error: "Force-stopping a shared live broadcast requires ADMIN_KEY." });
-        }
-      } else if (cid) {
-        removeLiveViewer(cid, { explicit: isExplicit });
-      } else if (getLiveViewerCount() <= 1) {
-        stopLiveDvr("Stopped");
-      }
-
-      return sendJson(res, 200, {
-        active: liveDvr.active,
-        viewerCount: getLiveViewerCount(),
-        statusMsg: liveDvr.statusMsg,
-      });
-    }
-
-    if (req.method === "GET" && urlPath === "/api/live/events") {
-      // Server-Sent Events push stream for live transcript deltas & exact real-time viewer presence
-      const clientIp = getClientIp(req);
-      const rl = checkRateLimit("live_events", clientIp, 30, 60000);
-      if (!rl.ok) {
-        return sendJson(res, 429, { error: "Too many connections." }, { "Retry-After": String(rl.retryAfterSec) });
-      }
-      const cid = String(parsedUrl.searchParams.get("cid") || "").trim().slice(0, 128);
-      let ipSseCount = 0;
-      for (const meta of liveDvr.sseClients.values()) {
-        if (meta?.ip === clientIp) ipSseCount++;
-      }
-      if (ipSseCount >= MAX_LIVE_SOCKETS_PER_IP) {
-        return sendJson(res, 429, { error: "Too many concurrent live streams from this address." });
-      }
-      const sseAtCapacity = liveDvr.sseClients.size >= MAX_LIVE_VIEWERS;
-      if (sseAtCapacity || (cid && !isKnownLiveViewer(cid) && getLiveViewerCount() >= MAX_LIVE_VIEWERS)) {
-        return sendJson(res, 503, { error: "Live broadcast at listener capacity" });
-      }
-
-      res.writeHead(
-        200,
-        getBaseSecurityHeaders({
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-cache, no-store, must-revalidate",
-          "Connection": "keep-alive",
-          "X-Accel-Buffering": "no",
-        })
-      );
-
-      const prevCount = getLiveViewerCount();
-      let trackedSse = false;
-      if (cid && liveDvr.active) {
-        touchLiveViewer(cid);
-        liveDvr.activeSseSockets.set(cid, (liveDvr.activeSseSockets.get(cid) || 0) + 1);
-        trackedSse = true;
-      }
-
-      const keepAlive = setInterval(() => {
-        if (res.writableEnded || res.destroyed) return;
-        try {
-          if (cid && liveDvr.active) touchLiveViewer(cid);
-          res.write(": ping\n\n");
-        } catch {}
-      }, 20000);
-
-      let closed = false;
-      const onClose = () => {
-        if (closed) return;
-        closed = true;
-        clearInterval(keepAlive);
-        liveDvr.sseClients.delete(res);
-        if (trackedSse && cid) {
-          const before = getLiveViewerCount();
-          const prev = liveDvr.activeSseSockets.get(cid) || 0;
-          if (prev <= 1) {
-            liveDvr.activeSseSockets.delete(cid);
-          } else {
-            liveDvr.activeSseSockets.set(cid, prev - 1);
-          }
-          const after = getLiveViewerCount();
-          if (liveDvr.active && after > 0 && after !== before) {
-            broadcastLiveStatus();
-          }
-          scheduleIdleStopIfNoViewers(LIVE_IDLE_GRACE_MS);
-        }
-      };
-
-      liveDvr.sseClients.set(res, { cid, ip: clientIp, keepAlive, onClose });
-
-      // Send one initial snapshot immediately
-      try {
-        res.write(`event: snapshot\ndata: ${JSON.stringify(buildLiveSnapshot())}\n\n`);
-      } catch {
-        onClose();
-        return;
-      }
-
-      if (liveDvr.active && getLiveViewerCount() !== prevCount) {
-        broadcastLiveStatus();
-      }
-
-      req.on("close", onClose);
-      res.on("error", onClose);
-      return;
-    }
-
-    if (req.method === "GET" && urlPath === "/api/live/stream.mp3") {
-      // Serve a continuous live HTTP MP3 stream directly from the shared RAM ring buffer (zero disk I/O per listener).
-      // Supports ?fromSeq=<N> so late joiners start cleanly at the live edge with zero extra tokens.
-      const clientIp = getClientIp(req);
-      const rl = checkRateLimit("live_stream", clientIp, 30, 60000);
-      if (!rl.ok) {
-        return sendJson(res, 429, { error: "Too many stream requests." }, { "Retry-After": String(rl.retryAfterSec) });
-      }
-      const reqSid = parsedUrl.searchParams.get("sid");
-      const cid = String(parsedUrl.searchParams.get("cid") || "").trim().slice(0, 128);
-      if (!liveDvr.active || (reqSid && String(liveDvr.sessionId) !== reqSid)) {
-        res.writeHead(404, getBaseSecurityHeaders({ "Content-Type": "text/plain" }));
-        res.end("Live DVR stream not active");
-        return;
-      }
-      let ipStreamCount = 0;
-      for (const listener of liveDvr.chunkListeners) {
-        if (listener._ip === clientIp) ipStreamCount++;
-      }
-      if (ipStreamCount >= MAX_LIVE_SOCKETS_PER_IP) {
-        res.writeHead(429, getBaseSecurityHeaders({ "Content-Type": "text/plain" }));
-        res.end("Too many concurrent live streams from this address");
-        return;
-      }
-      if (
-        liveDvr.chunkListeners.size >= MAX_LIVE_VIEWERS ||
-        (cid && !isKnownLiveViewer(cid) && getLiveViewerCount() >= MAX_LIVE_VIEWERS)
-      ) {
-        res.writeHead(503, getBaseSecurityHeaders({ "Content-Type": "text/plain" }));
-        res.end("Live stream at capacity");
-        return;
-      }
-
-      const streamSid = liveDvr.sessionId;
-      const fromSeqParam = parsedUrl.searchParams.get("fromSeq");
-      const parsedFromSeq =
-        fromSeqParam !== null && fromSeqParam.trim() !== "" ? Number(fromSeqParam) : NaN;
-      let nextSeq = Number.isInteger(parsedFromSeq) && parsedFromSeq >= 0
-        ? parsedFromSeq
-        : (liveDvr.chunks.find((c) => c.status === "ready")?.seq ?? 0);
-
-      if (cid) {
-        touchLiveViewer(cid);
-        liveDvr.activeStreamSockets.set(cid, (liveDvr.activeStreamSockets.get(cid) || 0) + 1);
-      }
-
-      res.writeHead(
-        200,
-        getBaseSecurityHeaders({
-          "Content-Type": "audio/mpeg",
-          "Cache-Control": "no-cache, no-store, must-revalidate",
-          "Connection": "keep-alive",
-          "X-Accel-Buffering": "no",
-        })
-      );
-
-      let closed = false;
-      let pumping = false;
-      let waitingDrain = false;
-
-      const cleanup = () => {
-        if (closed) return;
-        closed = true;
-        liveDvr.chunkListeners.delete(triggerPump);
-        if (cid) {
-          const prev = liveDvr.activeStreamSockets.get(cid) || 0;
-          if (prev <= 1) {
-            liveDvr.activeStreamSockets.delete(cid);
-          } else {
-            liveDvr.activeStreamSockets.set(cid, prev - 1);
-          }
-          scheduleIdleStopIfNoViewers(LIVE_IDLE_GRACE_MS);
-        }
-      };
-
-      const pump = () => {
-        if (closed || pumping || waitingDrain || res.writableEnded || res.destroyed) return;
-        pumping = true;
-        try {
-          while (!closed && !res.writableEnded && !res.destroyed) {
-            if (liveDvr.sessionId !== streamSid) {
-              res.end();
-              cleanup();
-              return;
-            }
-            // If client fell behind the rolling window, fast-forward to oldest retained chunk
-            if (liveDvr.chunks.length > 0 && nextSeq < liveDvr.chunks[0].seq) {
-              nextSeq = liveDvr.chunks[0].seq;
-            }
-            const entry = liveDvr.chunkBuffers.get(nextSeq);
-            if (!entry) {
-              if (!liveDvr.active) {
-                res.end();
-                cleanup();
-              }
-              return;
-            }
-            nextSeq++;
-            if (cid) touchLiveViewer(cid);
-            const canContinue = res.write(entry.buffer);
-            if (!canContinue) {
-              waitingDrain = true;
-              res.once("drain", () => {
-                waitingDrain = false;
-                triggerPump();
-              });
-              return;
-            }
-          }
-        } catch {
-          cleanup();
-        } finally {
-          pumping = false;
-        }
-      };
-
-      const triggerPump = () => {
-        pump();
-      };
-      triggerPump._ip = clientIp;
-
-      liveDvr.chunkListeners.add(triggerPump);
-      req.on("close", cleanup);
-      res.on("error", cleanup);
-      triggerPump();
-      return;
-    }
-
-    if (req.method === "GET" && urlPath === "/api/live/poll") {
-      const rl = checkRateLimit("live_poll", getClientIp(req), 120, 60000);
-      if (!rl.ok) {
-        return sendJson(res, 429, { error: "Too many requests." }, { "Retry-After": String(rl.retryAfterSec) });
-      }
-      const cid = String(parsedUrl.searchParams.get("cid") || "").trim().slice(0, 128);
-      // Only refresh already-registered viewers so unauthenticated polls cannot exhaust MAX_LIVE_VIEWERS
-      if (liveDvr.active && cid && isKnownLiveViewer(cid)) {
-        touchLiveViewer(cid);
-      }
-      return sendJson(res, 200, buildLiveSnapshot());
-    }
-
     if (req.method === "GET" && urlPath === "/api/gemini/usage") {
       const rl = checkRateLimit("gemini_usage", getClientIp(req), 30, 60000);
       if (!rl.ok) {
@@ -3038,20 +1684,19 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 404, { error: "Not found" });
     }
 
-    // Static file serving (GET/HEAD only)
+    // Public subtitle feed serving (strict allowlist: GET/HEAD /data/live_hls_subtitles.json only)
     if (req.method !== "GET" && req.method !== "HEAD") {
       return sendJson(res, 405, { error: "Method not allowed" }, { Allow: "GET, HEAD" });
     }
 
-    const relPath = urlPath === "/" ? "/index.html" : urlPath;
-    const filePath = path.resolve(PUBLIC_DIR, `.${path.posix.normalize(relPath.replace(/\\/g, "/"))}`);
+    const filePath = path.resolve(PUBLIC_DIR, `.${path.posix.normalize(urlPath.replace(/\\/g, "/"))}`);
     const filePathLower = filePath.toLowerCase();
     const publicDirLower = path.resolve(PUBLIC_DIR).toLowerCase();
     const isInsidePublic = filePathLower === publicDirLower || filePathLower.startsWith(publicDirLower + path.sep);
     const isInDataDir =
       filePathLower === DATA_DIR_RESOLVED_LOWER || filePathLower.startsWith(DATA_DIR_RESOLVED_LOWER + path.sep);
     const baseNameLower = path.basename(filePath).toLowerCase();
-    const isAllowedDataFile = !isInDataDir || ALLOWED_PUBLIC_DATA_FILES.has(baseNameLower);
+    const isAllowedDataFile = isInDataDir && ALLOWED_PUBLIC_DATA_FILES.has(baseNameLower);
     const isTempFile = /\.tmp\.\d+(?:\.|$)/i.test(baseNameLower);
 
     if (
@@ -3105,10 +1750,6 @@ const server = http.createServer(async (req, res) => {
     }
     const ext = path.extname(realFilePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || "application/octet-stream";
-    const staticCsp =
-      ext === ".html"
-        ? "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
-        : "";
 
     const isCompressible = COMPRESSIBLE_STATIC_EXTS.has(ext) && stat.size <= 4 * 1024 * 1024;
     const wantsGzip = isCompressible && stat.size >= 512 && acceptsGzipEncoding(req);
@@ -3120,8 +1761,6 @@ const server = http.createServer(async (req, res) => {
     if (urlPath === "/data/live_hls_subtitles.json") {
       cacheControl = "public, max-age=4, s-maxage=4, stale-while-revalidate=6";
       cdnCacheControl = "public, max-age=4, stale-while-revalidate=6";
-    } else if (ext === ".html" || ext === ".css" || ext === ".js") {
-      cacheControl = "no-cache, must-revalidate";
     } else if (ext === ".json") {
       cacheControl = "no-cache";
     }
@@ -3161,7 +1800,6 @@ const server = http.createServer(async (req, res) => {
         "Content-Length": bodyBuf.length,
         ETag: etag,
         Vary: "Accept-Encoding",
-        ...(staticCsp ? { "Content-Security-Policy": staticCsp } : {}),
       });
       if (wantsGzip) {
         headers["Content-Encoding"] = "gzip";
@@ -3181,7 +1819,6 @@ const server = http.createServer(async (req, res) => {
       "Content-Length": stat.size,
       "Content-Type": contentType,
       ETag: etag,
-      ...(staticCsp ? { "Content-Security-Policy": staticCsp } : {}),
     });
     if (cacheControl) headers["Cache-Control"] = cacheControl;
     res.writeHead(200, headers);
@@ -3222,16 +1859,6 @@ function gracefulShutdown(signal) {
   console.log(`Received ${signal} — shutting down gracefully...`);
   adSubtitleCache.flush();
   wordTranslationCache.flush();
-  stopLiveDvr("Server shutting down");
-  for (const [clientRes, meta] of liveDvr.sseClients) {
-    if (meta?.keepAlive) clearInterval(meta.keepAlive);
-    try { clientRes.end(); } catch {}
-  }
-  liveDvr.sseClients.clear();
-  for (const client of liveReloadClients) {
-    try { client.end(); } catch {}
-  }
-  liveReloadClients.clear();
   server.close(() => process.exit(0));
   if (typeof server.closeIdleConnections === "function") {
     server.closeIdleConnections();
@@ -3243,10 +1870,10 @@ if (IS_MAIN_MODULE) {
   process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 
   server.listen(PORT, HOST, () => {
-    console.log(`Irish Radio Subtitle DVR running at http://localhost:${PORT} (build ${SERVER_BUILD.id})`);
+    console.log(`Clois Gaeilge API server running at http://localhost:${PORT} (build ${SERVER_BUILD.id})`);
     console.log(
       `Env keys: ABAIR_KEY=${ABAIR_API_KEY ? "set" : "MISSING"}, GEMINI_API_KEY=${GEMINI_API_KEY ? "set" : "MISSING"} | ` +
-      `Mode=${IS_PROD ? "production" : "dev"} | MaxLiveViewers=${MAX_LIVE_VIEWERS} | ` +
+      `Mode=${IS_PROD ? "production" : "dev"} | ` +
       `AdCache=${AD_CACHE_PATH} (${adSubtitleCache.size()} entries) | ` +
       `WordCache=${WORD_CACHE_PATH} (${wordTranslationCache.size()}/${MAX_WORD_CACHE_ENTRIES} entries)`
     );

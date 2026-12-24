@@ -13,14 +13,14 @@ permissions:
   contents: read
 
 jobs:
-  backend-and-web:
+  backend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
-      - name: Syntax check Node and web scripts
+      - name: Syntax check Node and Worker scripts
         run: |
           node --check lib/atomic-fs.mjs
           node --check lib/build-info.mjs
@@ -32,10 +32,9 @@ jobs:
           node --check publisher/yamnet/download-model.mjs
           node --check publisher/yamnet/shadow-bench.mjs
           node --check cloudflare-worker/presence-worker.js
-          node --check public/app.js
           node --check tests/security.test.mjs
           node --check tests/unit.test.mjs
-      - name: ESLint (no-undef) across Node, Worker, and web JS
+      - name: ESLint (no-undef) across Node and Worker JS
         run: |
           npx --yes eslint@10 --config .github/eslint.config.mjs \
             lib/atomic-fs.mjs \
@@ -48,7 +47,6 @@ jobs:
             publisher/yamnet/download-model.mjs \
             publisher/yamnet/shadow-bench.mjs \
             cloudflare-worker/presence-worker.js \
-            public/app.js \
             tests/security.test.mjs \
             tests/unit.test.mjs
       - name: ShellCheck container entrypoint
@@ -119,6 +117,9 @@ jobs:
 
   secret-scan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

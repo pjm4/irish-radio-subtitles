@@ -74,20 +74,16 @@ THIRD-PARTY COMPONENTS & LICENSES
    runtime-generated transcripts, trademarks, or external APIs:
    - Raidió Teilifís Éireann (RTÉ) / RTÉ Raidió na Gaeltachta: Live broadcasts
      belong to RTÉ. Clois Gaeilge is an independent open-source project and is
-     not affiliated with, endorsed by, or sponsored by RTÉ. In Android Direct
-     HLS mode, audio streams directly from RTÉ to volatile device RAM with zero
-     audio upload or redistribution. The optional local Web Live DVR mode
-     (`/api/live/stream.mp3`, disabled by default in production via
-     `ENABLE_LIVE_DVR=false`) proxies RTÉ MP3 audio and is intended solely for
-     personal/development use unless authorized by RTÉ.
+     not affiliated with, endorsed by, or sponsored by RTÉ. Live audio streams
+     directly from RTÉ to volatile device RAM on the listener's Android device
+     with zero audio upload, proxying, or redistribution.
    - ABAIR / Trinity College Dublin: Irish automatic speech recognition is
      powered by ABAIR (abair.ie), Phonetics and Speech Laboratory, Trinity
      College Dublin. Clois Gaeilge is not officially affiliated with or
      endorsed by ABAIR or Trinity College Dublin.
    - Foras na Gaeilge: Dictionary buttons open Teanglann.ie and Foclóir.ie in
-     the user's browser. Clois Gaeilge is not affiliated with or endorsed by
-     Foras na Gaeilge.
+     the user's device browser. Clois Gaeilge is not affiliated with or endorsed
+     by Foras na Gaeilge.
    - Google LLC: Translation, contextual word definitions, and fallback music
-     gating use the Google Gemini API; the optional web interface loads
-     Newsreader, Plus Jakarta Sans, and JetBrains Mono from Google Fonts.
-     Clois Gaeilge is not affiliated with or endorsed by Google.
+     gating use the Google Gemini API. Clois Gaeilge is not affiliated with or
+     endorsed by Google.

@@ -16,7 +16,6 @@ kill_timeout = "10s"
   HOST = "0.0.0.0"
   PORT = "3456"
   TRUST_PROXY = "true"
-  ENABLE_LIVE_DVR = "false"
   ALLOW_PUBLIC_TRANSCRIBE = "false"
   # Set to "true" only if intentionally serving /data/live_hls_subtitles.json without X-App-Secret
   PUBLIC_HLS_FEED = "false"

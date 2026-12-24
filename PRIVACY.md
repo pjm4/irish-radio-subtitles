@@ -24,13 +24,12 @@ Clois Gaeilge, Feic Gaeilge ("the App") is an open-source Irish radio subtitle c
   - `ad_subtitles_cache.json` — cached subtitles for repeated public RTÉ pre-roll ads transcribed server-side by the publisher (no user data).
   - `gemini_usage.json` — aggregate daily call and token counters used to enforce hard daily budget caps (no per-user tracking).
 - **Optional Cloudflare R2 / Workers Presence:** If a self-hosting operator enables Cloudflare R2 and `cloudflare-worker/presence-worker.js`, R2 stores only the text-only broadcast subtitle feed, and Workers KV stores only the UTC timestamp of the most recent anonymous listener heartbeat (`last_ping_ms`, with no IP addresses or client IDs persisted).
-- **Optional Web Interface (Local / Development Only):** Disabled in production by default (`ENABLE_LIVE_DVR=false`). When enabled locally, the web interface loads fonts from Google Fonts (`fonts.googleapis.com` / `fonts.gstatic.com`), which receives standard HTTP request metadata (IP address and user agent), and stores display preferences in browser `localStorage`.
 
 ## 3. Data Retention & Deletion
 
 - Ephemeral presence IDs expire automatically from server memory within 10 minutes of disconnect.
 - Server-side broadcast/word caches contain no personal data and are bounded in size.
-- Local Android app preferences can be cleared at any time via **Android Settings > Apps > Clois Gaeilge > Storage > Clear Data**, or by uninstalling the App. Web preferences can be cleared via your browser's site data settings.
+- Local Android app preferences can be cleared at any time via **Android Settings > Apps > Clois Gaeilge > Storage > Clear Data**, or by uninstalling the App.
 
 ## 4. Children's Privacy
 

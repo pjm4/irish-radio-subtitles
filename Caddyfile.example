@@ -1,10 +1,8 @@
-# Example Caddy reverse proxy config for automatic HTTPS + unbuffered live MP3 / SSE streaming.
-# Replace radio.example.com with your domain and run: caddy run --config Caddyfile
+# Example Caddy reverse proxy config for automatic HTTPS in front of the Clois Gaeilge API & subtitle server.
+# Replace api.example.com with your domain and run: caddy run --config Caddyfile
 
-radio.example.com {
+api.example.com {
     reverse_proxy 127.0.0.1:3456 {
-        # Flush SSE (/api/live/events) and continuous MP3 (/api/live/stream.mp3) immediately
-        flush_interval -1
         header_up X-Forwarded-For {remote_host}
         # Strip platform-specific IP headers so remote clients cannot spoof rate-limit keys
         header_up -Fly-Client-IP
