@@ -6,7 +6,7 @@ COPY publisher/yamnet/aac-dec/src ./src
 RUN cargo build --release --locked \
     && /build/target/release/clois-aac-dec --version
 
-FROM node:22-bookworm-slim
+FROM node:26-bookworm-slim
 
 # Install CA certificates for outbound HTTPS (RTÉ, ABAIR, Gemini, optional R2)
 RUN apt-get update \
