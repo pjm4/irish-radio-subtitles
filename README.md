@@ -1,10 +1,21 @@
 # Clois Gaeilge, Feic Gaeilge — Irish Radio Subtitles
 
+[![CI](https://github.com/pjm4/irish-radio-subtitles/actions/workflows/ci.yml/badge.svg)](https://github.com/pjm4/irish-radio-subtitles/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 Real-time Irish (`Gaeilge`) and English subtitles, phrase notes, and an interactive Word Inspector for **RTÉ Raidió na Gaeltachta** (24/7 live radio).
 
 The core Node.js API server (`server.mjs`) and HLS subtitle publisher (`publisher/hls-publisher.mjs`) have **zero npm dependencies** — no `npm install` is required for local startup. An optional local YAMNet ONNX audio gate (`publisher/yamnet/`) + pure-Rust Symphonia AAC decoder is bundled in the Docker image to cut Gemini gate calls by ~90–95%.
 
 Licensed under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) for third-party licenses, font attributions, and non-affiliation notices).
+
+## Screenshots
+
+| Idle (Aran Linen) | Live Subtitles (Light) | Word Inspector | Live Subtitles (Dark) |
+| :---: | :---: | :---: | :---: |
+| ![Clois Gaeilge idle screen in Aran Linen light theme](docs/screenshots/idle-light.png) | ![Clois Gaeilge live Irish and English subtitles with word highlighting and phrase notes in light theme](docs/screenshots/live-light.png) | ![Clois Gaeilge Word Inspector stripping Urú eclipsis mutation with contextual meaning and dictionary links](docs/screenshots/word-inspector-light.png) | ![Clois Gaeilge live Irish and English subtitles in Gaeltacht Night dark theme](docs/screenshots/live-dark.png) |
+
+> **Non-Affiliation Notice:** Screenshots show the Android client displaying live subtitles from **RTÉ Raidió na Gaeltachta** powered by **ABAIR** speech recognition. *Clois Gaeilge, Feic Gaeilge* is an independent open-source project and is **not affiliated with, endorsed by, or sponsored by RTÉ / RTÉ Raidió na Gaeltachta (RnaG), ABAIR / Trinity College Dublin (TCD), Foras na Gaeilge (Teanglann.ie / Foclóir.ie), or Google**. Broadcast names and third-party trademarks shown in screenshots belong to their respective owners.
 
 ## Features
 

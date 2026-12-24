@@ -16,6 +16,7 @@
 *.aab
 android
 cloudflare-worker
+docs
 tests
 public/data/abair_jobs.json
 public/data/gemini_usage.json
