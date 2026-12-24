@@ -1343,15 +1343,45 @@ async function transcribeWithAbair(audioBuf, fileName, mimeType, durationSec = 1
   }
 }
 
-export async function translateIrish(gaText, signal = null) {
+export function formatUtterancesForTranslation(gaText, utterances = []) {
+  if (!Array.isArray(utterances) || utterances.length < 2) {
+    return { text: gaText, hasMultiSpeaker: false };
+  }
+  const speakerSet = new Set();
+  const turns = [];
+  let lastSpeaker = "";
+  for (const u of utterances) {
+    const t = String(u?.text || "").trim();
+    if (!t) continue;
+    const sp = String(u?.speaker || "").trim() || lastSpeaker;
+    if (sp) speakerSet.add(sp);
+    if (turns.length === 0 || (sp && sp !== lastSpeaker)) {
+      turns.push(t);
+      if (sp) lastSpeaker = sp;
+    } else {
+      turns[turns.length - 1] = `${turns[turns.length - 1]} ${t}`;
+    }
+  }
+  if (speakerSet.size < 2 || turns.length < 2) {
+    return { text: gaText, hasMultiSpeaker: false };
+  }
+  return {
+    text: turns.map((line) => `— ${line}`).join("\n"),
+    hasMultiSpeaker: true,
+  };
+}
+
+export async function translateIrish(gaText, signal = null, utterances = []) {
+  const { text: promptInput, hasMultiSpeaker } = formatUtterancesForTranslation(gaText, utterances);
+  const prompt = hasMultiSpeaker
+    ? `Translate Irish radio dialogue to natural English. Keep each speaker turn on its own line starting with "— ". JSON only: {"en":"string"}\n\n${promptInput}`
+    : `Translate Irish radio to natural English. JSON only: {"en":"string"}\n\n${promptInput}`;
   const json = await callGemini({
     contents: [
       {
         parts: [
           {
-            text:
-              `Translate Irish radio to natural English. JSON only: {"en":"string"}\n\n` +
-              gaText,
+            text: prompt,
           },
         ],
       },
@@ -1364,7 +1394,7 @@ export async function translateIrish(gaText, signal = null) {
         required: ["en"],
       },
       temperature: 0.1,
-      maxOutputTokens: 180,
+      maxOutputTokens: hasMultiSpeaker ? 220 : 180,
     },
   }, signal);
   const raw = json.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
@@ -2106,7 +2136,7 @@ async function runPublisher() {
         }
         try {
           const tTr = Date.now();
-          tr = await translateIrish(gaRaw, batchDeadlineSignal);
+          tr = await translateIrish(gaRaw, batchDeadlineSignal, utterances);
           trMs = Date.now() - tTr;
         } catch (trErr) {
           if (trErr?.isSpendCap || trErr?.isBudgetCap) {
@@ -2340,13 +2370,16 @@ async function runPublisher() {
           notes: entry.tr.notes,
           fp: entry.fp,
           ...(aligned.wt.length > 0 ? { wt: aligned.wt } : {}),
+          ...(aligned.st.length >= 2 ? { st: aligned.st } : {}),
           ...(segEnv ? { env: segEnv } : {}),
         };
         const spanTag =
           item.speechStartUtcMs > entry.startUtcMs || item.speechEndUtcMs < entry.endUtcMs
             ? ` [speech ${((item.speechStartUtcMs - entry.startUtcMs) / 1000).toFixed(1)}-${((item.speechEndUtcMs - entry.startUtcMs) / 1000).toFixed(1)}s]`
             : "";
-        const uttTag = utts.length > 1 ? ` [${utts.length}u]` : "";
+        const uttTag = utts.length > 1
+          ? (aligned.st.length >= 2 ? ` [${utts.length}u/${aligned.st.length}sp]` : ` [${utts.length}u]`)
+          : "";
         const tm = entry.timings;
         const gatePrefix = entry.gate?.gateSource === "yamnet" ? "y" : "g";
         const asrPrefix = entry.abairSource === "batch" ? "ab" : "as";

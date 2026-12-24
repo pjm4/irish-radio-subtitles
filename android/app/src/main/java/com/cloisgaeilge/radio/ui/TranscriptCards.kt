@@ -157,6 +157,8 @@ import com.cloisgaeilge.radio.BuildConfig
 import com.cloisgaeilge.radio.R
 import com.cloisgaeilge.radio.data.AbairQuota
 import com.cloisgaeilge.radio.data.InspectedWord
+import com.cloisgaeilge.radio.data.WordTiming
+import com.cloisgaeilge.radio.data.buildSpeakerTurnSlices
 import com.cloisgaeilge.radio.data.computeWordTimings
 import com.cloisgaeilge.radio.player.AudioLevelSource
 import com.cloisgaeilge.radio.player.AudioLevels
@@ -644,57 +646,87 @@ private fun EditorialSubtitleCard(
 
             // Kinetic Irish Transcript (uniform weight & horizontal padding — zero line-wrap jitter)
             val timings = remember(card.primarySegment) { computeWordTimings(card.primarySegment) }
+            val turnSlices = remember(card.primarySegment, timings.size) {
+                buildSpeakerTurnSlices(timings.size, card.primarySegment.speakerTurns)
+            }
             val fontSizeSp = if (isActive) 19.5.sp else 16.sp
             val lineHeightSp = if (isActive) 26.sp else 23.sp
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(1.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                timings.forEachIndexed { wordIndex, wt ->
-                    val isLeadInFirstWord = wordIndex == 0 &&
-                        wt.startUtcMs <= card.startUtcMs + 100L &&
-                        syncedUtcMs >= card.startUtcMs - 400L &&
-                        syncedUtcMs < wt.startUtcMs
-                    val isCurrentWord = wordHighlightingEnabled && isActive && (
-                        (syncedUtcMs >= wt.startUtcMs &&
-                            (syncedUtcMs < wt.endUtcMs || (wordIndex == timings.lastIndex && syncedUtcMs <= wt.endUtcMs))) ||
-                            isLeadInFirstWord
+            if (turnSlices.size >= 2) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    turnSlices.forEachIndexed { sliceIdx, slice ->
+                        val firstWt = timings[slice.startWordIndex]
+                        val lastWt = timings[slice.endWordIndexExclusive - 1]
+                        val isLeadInTurn = sliceIdx == 0 &&
+                            firstWt.startUtcMs <= card.startUtcMs + 100L &&
+                            syncedUtcMs >= card.startUtcMs - 400L &&
+                            syncedUtcMs < firstWt.startUtcMs
+                        val isTurnActive = wordHighlightingEnabled && isActive && (
+                            (syncedUtcMs >= firstWt.startUtcMs &&
+                                (syncedUtcMs < lastWt.endUtcMs ||
+                                    (sliceIdx == turnSlices.lastIndex && syncedUtcMs <= lastWt.endUtcMs))) ||
+                                isLeadInTurn
+                            )
+                        val baseRailColor = when (slice.speaker % 3) {
+                            0 -> colors.primary
+                            1 -> colors.secondary
+                            else -> colors.outline
+                        }
+                        val railAlpha by animateFloatAsState(
+                            targetValue = when {
+                                isTurnActive -> 0.95f
+                                isActive -> 0.42f
+                                else -> 0.28f
+                            },
+                            animationSpec = tween(durationMillis = 120),
+                            label = "speakerRailAlpha",
                         )
-                    val isSelectedWord = inspectedWord != null &&
-                        wt.token.contains(inspectedWord.surface, ignoreCase = true)
-                    val wordBg by animateColorAsState(
-                        targetValue = when {
-                            isCurrentWord -> colors.wordActiveBg
-                            isSelectedWord -> colors.idiomChipBg
-                            else -> Color.Transparent
-                        },
-                        animationSpec = tween(durationMillis = 120),
-                        label = "wordSyncBg",
-                    )
-                    val wordColor by animateColorAsState(
-                        targetValue = when {
-                            isCurrentWord -> colors.wordActiveText
-                            isSelectedWord -> colors.onSecondaryContainer
-                            isActive -> colors.onSurface
-                            else -> colors.onSurfaceVariant
-                        },
-                        animationSpec = tween(durationMillis = 120),
-                        label = "wordSyncText",
-                    )
-                    Text(
-                        text = wt.token,
-                        fontFamily = CloisFonts.Newsreader,
-                        fontSize = fontSizeSp,
-                        fontWeight = FontWeight.Medium,
-                        lineHeight = lineHeightSp,
-                        color = wordColor,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(wordBg)
-                            .clickable { onWordClick(wt.token) }
-                            .padding(horizontal = 3.dp),
-                    )
+                        val railColor = baseRailColor.copy(alpha = railAlpha)
+                        WordFlowBlock(
+                            timings = timings,
+                            startIndex = slice.startWordIndex,
+                            endIndexExclusive = slice.endWordIndexExclusive,
+                            cardStartUtcMs = card.startUtcMs,
+                            syncedUtcMs = syncedUtcMs,
+                            isActive = isActive,
+                            wordHighlightingEnabled = wordHighlightingEnabled,
+                            inspectedWord = inspectedWord,
+                            fontSizeSp = fontSizeSp,
+                            lineHeightSp = lineHeightSp,
+                            onWordClick = onWordClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .drawBehind {
+                                    val barW = 2.5.dp.toPx()
+                                    val vInset = 3.dp.toPx()
+                                    val barH = (size.height - vInset * 2f).coerceAtLeast(barW * 2f)
+                                    drawRoundRect(
+                                        color = railColor,
+                                        topLeft = Offset(0f, vInset),
+                                        size = Size(barW, barH),
+                                        cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+                                    )
+                                }
+                                .padding(start = 10.dp),
+                        )
+                    }
                 }
+            } else {
+                WordFlowBlock(
+                    timings = timings,
+                    startIndex = 0,
+                    endIndexExclusive = timings.size,
+                    cardStartUtcMs = card.startUtcMs,
+                    syncedUtcMs = syncedUtcMs,
+                    isActive = isActive,
+                    wordHighlightingEnabled = wordHighlightingEnabled,
+                    inspectedWord = inspectedWord,
+                    fontSizeSp = fontSizeSp,
+                    lineHeightSp = lineHeightSp,
+                    onWordClick = onWordClick,
+                )
             }
 
             // English Translation Block
@@ -786,6 +818,77 @@ private fun EditorialSubtitleCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WordFlowBlock(
+    timings: List<WordTiming>,
+    startIndex: Int,
+    endIndexExclusive: Int,
+    cardStartUtcMs: Long,
+    syncedUtcMs: Long,
+    isActive: Boolean,
+    wordHighlightingEnabled: Boolean,
+    inspectedWord: InspectedWord?,
+    fontSizeSp: androidx.compose.ui.unit.TextUnit,
+    lineHeightSp: androidx.compose.ui.unit.TextUnit,
+    onWordClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = CloisTheme.colors
+    FlowRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(1.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        for (wordIndex in startIndex until endIndexExclusive) {
+            val wt = timings[wordIndex]
+            val isLeadInFirstWord = wordIndex == 0 &&
+                wt.startUtcMs <= cardStartUtcMs + 100L &&
+                syncedUtcMs >= cardStartUtcMs - 400L &&
+                syncedUtcMs < wt.startUtcMs
+            val isCurrentWord = wordHighlightingEnabled && isActive && (
+                (syncedUtcMs >= wt.startUtcMs &&
+                    (syncedUtcMs < wt.endUtcMs || (wordIndex == timings.lastIndex && syncedUtcMs <= wt.endUtcMs))) ||
+                    isLeadInFirstWord
+                )
+            val isSelectedWord = inspectedWord != null &&
+                wt.token.contains(inspectedWord.surface, ignoreCase = true)
+            val wordBg by animateColorAsState(
+                targetValue = when {
+                    isCurrentWord -> colors.wordActiveBg
+                    isSelectedWord -> colors.idiomChipBg
+                    else -> Color.Transparent
+                },
+                animationSpec = tween(durationMillis = 120),
+                label = "wordSyncBg",
+            )
+            val wordColor by animateColorAsState(
+                targetValue = when {
+                    isCurrentWord -> colors.wordActiveText
+                    isSelectedWord -> colors.onSecondaryContainer
+                    isActive -> colors.onSurface
+                    else -> colors.onSurfaceVariant
+                },
+                animationSpec = tween(durationMillis = 120),
+                label = "wordSyncText",
+            )
+            Text(
+                text = wt.token,
+                fontFamily = CloisFonts.Newsreader,
+                fontSize = fontSizeSp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = lineHeightSp,
+                color = wordColor,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(wordBg)
+                    .clickable { onWordClick(wt.token) }
+                    .padding(horizontal = 3.dp),
+            )
         }
     }
 }

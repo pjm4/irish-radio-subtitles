@@ -551,6 +551,22 @@ class SubtitleRepository {
                     } else {
                         emptyList()
                     }
+                    val stArr = obj.optJSONArray("st")
+                    val speakerTurns = if (stArr != null && stArr.length() >= 2 && stArr.length() <= 16) {
+                        buildList(stArr.length()) {
+                            for (t in 0 until stArr.length()) {
+                                val pair = stArr.optJSONArray(t) ?: continue
+                                if (pair.length() < 2) continue
+                                val wIdx = pair.optInt(0, -1)
+                                val sp = pair.optInt(1, -1)
+                                if (wIdx >= 0 && sp >= 0) {
+                                    add(SpeakerTurn(wordIndex = wIdx, speaker = sp))
+                                }
+                            }
+                        }
+                    } else {
+                        emptyList()
+                    }
                     val startUtcMs = obj.optLong("startUtcMs", 0L)
                     val endUtcMs = obj.optLong("endUtcMs", 0L)
                     val speechStartUtcMs = obj.optLong("speechStartUtcMs", startUtcMs)
@@ -573,6 +589,7 @@ class SubtitleRepository {
                             fingerprints = fingerprints,
                             audioEnvelopeB64 = obj.optString("env", "").trim(),
                             wordTimingsRelMs = wordTimingsRelMs,
+                            speakerTurns = speakerTurns,
                         )
                     )
                 }

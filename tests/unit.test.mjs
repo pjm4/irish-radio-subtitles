@@ -17,6 +17,7 @@ import {
   computeSpeechSpanUtcMs,
   detectBroadcastAdFromText,
   extractAdtsFingerprints,
+  formatUtterancesForTranslation,
   nextModelCooldownMs,
   normalizeAbairSubtitlesTranscript,
   parseHlsMediaPlaylist,
@@ -340,7 +341,7 @@ test("word-align uses Irish syllables, ABAIR /subtitles utterances, pause-to-pun
   assert.equal(norm.utterances[1].endSec, 10.0);
   assert.equal(norm.text, "Dia dhuit a chairde. Bhfuil sibh réidh?");
 
-  // 3. Multi-utterance alignment preserves exact inter-utterance gap (3.4s -> 5.0s)
+  // 3. Multi-utterance alignment preserves exact inter-utterance gap (3.4s -> 5.0s) and speaker turns
   const multi = alignSegmentWords({
     startUtcMs: 100_000,
     endUtcMs: 110_000,
@@ -351,6 +352,31 @@ test("word-align uses Irish syllables, ABAIR /subtitles utterances, pause-to-pun
   // Word #3 ("chairde.") ends at <= 3400ms; word #4 ("Bhfuil") starts at >= 5000ms
   assert.ok(multi.wt[3 * 2 + 1] <= 3450, `Expected utterance 0 end <= 3450ms, got ${multi.wt[7]}`);
   assert.ok(multi.wt[4 * 2] >= 4950, `Expected utterance 1 start >= 4950ms, got ${multi.wt[8]}`);
+  assert.deepEqual(multi.st, [[0, 0], [4, 1]]);
+
+  // Same speaker across consecutive utterances merges into a single turn (st stays empty)
+  const monoSpeaker = alignSegmentWords({
+    startUtcMs: 100_000,
+    endUtcMs: 110_000,
+    utterances: [
+      { startSec: 0.1, endSec: 4.0, text: "Dia dhuit a chairde.", speaker: "SPEAKER_00" },
+      { startSec: 4.6, endSec: 9.2, text: "Tá fáilte romhaibh.", speaker: "SPEAKER_00" },
+    ],
+  });
+  assert.deepEqual(monoSpeaker.st, []);
+
+  // Multi-speaker translation prompt preserves em-dash turn lines and merges adjacent same-speaker lines
+  const trMulti = formatUtterancesForTranslation("ignored", [
+    { text: "An bhfuil stiúideo agat?", speaker: "SPEAKER_00" },
+    { text: "Tá cinnte.", speaker: "SPEAKER_01" },
+    { text: "Bím ag obair ann.", speaker: "SPEAKER_01" },
+    { text: "Iontach ar fad.", speaker: "SPEAKER_00" },
+  ]);
+  assert.equal(trMulti.hasMultiSpeaker, true);
+  assert.equal(
+    trMulti.text,
+    "— An bhfuil stiúideo agat?\n— Tá cinnte. Bím ag obair ann.\n— Iontach ar fad."
+  );
 
   // 4. Pause-to-punctuation DP snapping inside a single 10s utterance with a 600ms silence at 6.0s-6.6s
   // 400 bins @ 25ms = 10,000ms

@@ -5,6 +5,17 @@ data class AudioFingerprint(
     val hash64: Long,
 )
 
+data class SpeakerTurn(
+    val wordIndex: Int,
+    val speaker: Int,
+)
+
+data class SpeakerTurnSlice(
+    val speaker: Int,
+    val startWordIndex: Int,
+    val endWordIndexExclusive: Int,
+)
+
 data class SubtitleSegment(
     val id: Int,
     val seq: Int,
@@ -20,6 +31,7 @@ data class SubtitleSegment(
     val fingerprints: List<AudioFingerprint> = emptyList(),
     val audioEnvelopeB64: String = "",
     val wordTimingsRelMs: List<Int> = emptyList(),
+    val speakerTurns: List<SpeakerTurn> = emptyList(),
 )
 
 data class AbairQuota(
@@ -188,6 +200,49 @@ internal fun estimateIrishWordWeight(token: String): Double {
         weight *= 0.72
     }
     return weight.coerceIn(0.85, 9.0)
+}
+
+/**
+ * Builds validated non-empty dialogue turn ranges covering [0, wordCount) when a segment contains
+ * at least two distinct speaker turns; returns emptyList() for single-speaker segments.
+ */
+fun buildSpeakerTurnSlices(
+    wordCount: Int,
+    turns: List<SpeakerTurn>,
+): List<SpeakerTurnSlice> {
+    if (wordCount <= 1 || turns.size < 2) return emptyList()
+    val valid = turns
+        .filter { it.wordIndex in 0 until wordCount && it.speaker >= 0 }
+        .sortedBy { it.wordIndex }
+    if (valid.size < 2) return emptyList()
+
+    val normalized = ArrayList<SpeakerTurn>(valid.size + 1)
+    if (valid.first().wordIndex > 0) {
+        normalized.add(SpeakerTurn(wordIndex = 0, speaker = 0))
+    }
+    for (t in valid) {
+        val prev = normalized.lastOrNull()
+        if (prev != null && prev.wordIndex == t.wordIndex) {
+            normalized[normalized.lastIndex] = t
+        } else if (prev != null && prev.speaker == t.speaker) {
+            continue
+        } else {
+            normalized.add(t)
+        }
+    }
+    if (normalized.size < 2) return emptyList()
+    val distinctSpeakers = normalized.mapTo(HashSet()) { it.speaker }
+    if (distinctSpeakers.size < 2) return emptyList()
+
+    return buildList(normalized.size) {
+        for (i in normalized.indices) {
+            val start = normalized[i].wordIndex
+            val end = if (i + 1 < normalized.size) normalized[i + 1].wordIndex else wordCount
+            if (end > start) {
+                add(SpeakerTurnSlice(speaker = normalized[i].speaker, startWordIndex = start, endWordIndexExclusive = end))
+            }
+        }
+    }.takeIf { it.size >= 2 } ?: emptyList()
 }
 
 /**

@@ -518,7 +518,8 @@ export function alignSegmentWords({
         const endMs = Number.isFinite(eSec)
           ? Math.max(startMs + 60, Math.min(segDurMs, Math.round(eSec * 1000)))
           : segDurMs;
-        return { idx, text, startMs, endMs };
+        const speaker = String(u?.speaker || "").trim();
+        return { idx, text, startMs, endMs, speaker };
       })
       .filter(Boolean);
 
@@ -561,21 +562,44 @@ export function alignSegmentWords({
         speechStartUtcMs,
         speechEndUtcMs,
         wt: [],
+        st: [],
       };
     }
     const sRel = Math.max(0, Math.min(segDurMs - 40, Math.round(speechStartUtcMs - startUtcMs)));
     const eRel = Math.max(sRel + 40, Math.min(segDurMs, Math.round(speechEndUtcMs - startUtcMs)));
-    normUtts = [{ text: cleanText, startMs: sRel, endMs: eRel }];
+    normUtts = [{ text: cleanText, startMs: sRel, endMs: eRel, speaker: "" }];
   }
 
   const joinedGa = normUtts.map((u) => u.text).join(" ");
   const allPairs = [];
+  const rawTurns = [];
+  const speakerSlotMap = new Map();
+  let lastSpeakerSlot = -1;
+  let wordOffset = 0;
+
   for (const u of normUtts) {
     const tokens = u.text.split(/\s+/).filter(Boolean);
     if (tokens.length === 0) continue;
+    let slot = lastSpeakerSlot;
+    if (u.speaker) {
+      if (!speakerSlotMap.has(u.speaker)) {
+        speakerSlotMap.set(u.speaker, speakerSlotMap.size);
+      }
+      slot = speakerSlotMap.get(u.speaker);
+    } else if (slot < 0) {
+      slot = 0;
+    }
+    if (rawTurns.length === 0 || slot !== lastSpeakerSlot) {
+      rawTurns.push([wordOffset, slot]);
+      lastSpeakerSlot = slot;
+    }
     const pairs = alignSingleUtterance(tokens, u.startMs, u.endMs, envObj);
     for (const pair of pairs) allPairs.push(pair);
+    wordOffset += tokens.length;
   }
+
+  // Emit visual speaker turns only when >= 2 distinct speakers alternate inside the segment
+  const st = speakerSlotMap.size >= 2 && rawTurns.length >= 2 ? rawTurns : [];
 
   if (allPairs.length === 0) {
     return {
@@ -583,6 +607,7 @@ export function alignSegmentWords({
       speechStartUtcMs,
       speechEndUtcMs,
       wt: [],
+      st: [],
     };
   }
 
@@ -609,5 +634,6 @@ export function alignSegmentWords({
     speechStartUtcMs: refinedStartUtcMs,
     speechEndUtcMs: refinedEndUtcMs,
     wt,
+    st,
   };
 }

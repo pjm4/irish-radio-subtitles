@@ -3,7 +3,10 @@ package com.cloisgaeilge.radio
 import com.cloisgaeilge.radio.data.InspectedWord
 import com.cloisgaeilge.radio.data.IrishIdiomMatcher
 import com.cloisgaeilge.radio.data.IrishMutationHelper
+import com.cloisgaeilge.radio.data.SpeakerTurn
+import com.cloisgaeilge.radio.data.SpeakerTurnSlice
 import com.cloisgaeilge.radio.data.SubtitleSegment
+import com.cloisgaeilge.radio.data.buildSpeakerTurnSlices
 import com.cloisgaeilge.radio.data.computeWordTimings
 import com.cloisgaeilge.radio.data.estimateIrishWordWeight
 import org.junit.Assert.assertEquals
@@ -111,6 +114,36 @@ class IrishLanguageHelpersTest {
         // Irish syllable weights penalize silent digraphs vs multi-syllable/currency words
         assertTrue(estimateIrishWordWeight("chomh") < estimateIrishWordWeight("Gaeltachta"))
         assertTrue(estimateIrishWordWeight("€8,000") >= 4.5)
+    }
+
+    @Test
+    fun buildSpeakerTurnSlicesHandlesMultiSpeakerAndCollapsesSingleSpeaker() {
+        val slices = buildSpeakerTurnSlices(
+            wordCount = 10,
+            turns = listOf(
+                SpeakerTurn(wordIndex = 0, speaker = 0),
+                SpeakerTurn(wordIndex = 4, speaker = 1),
+                SpeakerTurn(wordIndex = 8, speaker = 0),
+            ),
+        )
+        assertEquals(
+            listOf(
+                SpeakerTurnSlice(speaker = 0, startWordIndex = 0, endWordIndexExclusive = 4),
+                SpeakerTurnSlice(speaker = 1, startWordIndex = 4, endWordIndexExclusive = 8),
+                SpeakerTurnSlice(speaker = 0, startWordIndex = 8, endWordIndexExclusive = 10),
+            ),
+            slices,
+        )
+
+        // Single speaker or out-of-range turns return emptyList so card stays one paragraph
+        assertEquals(
+            emptyList<SpeakerTurnSlice>(),
+            buildSpeakerTurnSlices(6, listOf(SpeakerTurn(0, 0), SpeakerTurn(3, 0))),
+        )
+        assertEquals(
+            emptyList<SpeakerTurnSlice>(),
+            buildSpeakerTurnSlices(4, listOf(SpeakerTurn(0, 0), SpeakerTurn(9, 1))),
+        )
     }
 
     @Test
