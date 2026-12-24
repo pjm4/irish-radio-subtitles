@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { normalizeClientIp, safeParseGeminiJson } from "../server.mjs";
+import { normalizeClientIp, safeParseGeminiJson, sanitizeAbairStatus } from "../server.mjs";
 import {
   createAdSubtitleCache,
   extractAdFingerprints,
@@ -18,10 +18,12 @@ import {
   detectBroadcastAdFromText,
   extractAdtsFingerprints,
   nextModelCooldownMs,
+  normalizeAbairSubtitlesTranscript,
   parseHlsMediaPlaylist,
   trimPausedBufferForBehindMs,
 } from "../publisher/hls-publisher.mjs";
-import { computeLogRmsEnvelope, scoreYamnetFrames } from "../publisher/yamnet/yamnet-gate.mjs";
+import { alignSegmentWords, estimateIrishWordWeight } from "../publisher/word-align.mjs";
+import { computeLogRmsEnvelope, computeVocalBandEnvelope, scoreYamnetFrames } from "../publisher/yamnet/yamnet-gate.mjs";
 
 function makeSyntheticAdtsFrames(count, { sampleRateIdx = 4, payloadLen = 40 } = {}) {
   // sampleRateIdx: 3 = 48000 Hz, 4 = 44100 Hz, 5 = 32000 Hz
@@ -42,6 +44,31 @@ function makeSyntheticAdtsFrames(count, { sampleRateIdx = 4, payloadLen = 40 } =
   }
   return out;
 }
+
+test("sanitizeAbairStatus preserves ABAIR v4 quota fields and strips sensitive key metadata", () => {
+  const out = sanitizeAbairStatus({
+    key: { tier: "basic", status: "active", description: "secret-label", expires_at: "2027-01-01" },
+    quota: { daily_cap: 100000, tokens_spent_today: 49881, tokens_left: 50119, seconds_until_reset: 13204 },
+    tier: "basic",
+    status: "active",
+    tokens_spent_today: 49881,
+    daily_cap: 100000,
+    tokens_left: 50119,
+    seconds_until_reset: 13204,
+    description: "abair-key-1",
+    expires_at: "2027-11-27T01:20:38Z",
+  });
+  assert.deepEqual(out, {
+    tier: "basic",
+    status: "active",
+    tokens_spent_today: 49881,
+    daily_cap: 100000,
+    tokens_left: 50119,
+    seconds_until_reset: 13204,
+  });
+  assert.equal("description" in out, false);
+  assert.equal("key" in out, false);
+});
 
 test("safeParseGeminiJson parses valid JSON and recovers truncated responses without fallback clobbering", () => {
   assert.deepEqual(safeParseGeminiJson('{"ga":"Dia dhuit","en":"Hello"}'), {
@@ -269,4 +296,119 @@ test("yamnet-gate computeLogRmsEnvelope and scoreYamnetFrames classify silence, 
   assert.equal(mixRes.decision, "borderline");
   assert.equal(mixRes.reason, "mixed_speech_music");
   assert.equal(mixRes.hasSpokenIrish, null);
+});
+
+test("computeVocalBandEnvelope attenuates bass rumble and passes speech formants at 25ms hop", () => {
+  const sr = 16000;
+  const bassPcm = new Float32Array(sr);
+  const vocalPcm = new Float32Array(sr);
+  for (let i = 0; i < sr; i++) {
+    bassPcm[i] = 0.5 * Math.sin((2 * Math.PI * 80 * i) / sr);
+    vocalPcm[i] = 0.5 * Math.sin((2 * Math.PI * 1000 * i) / sr);
+  }
+  const bassEnv = computeVocalBandEnvelope(bassPcm, sr, 25);
+  const vocalEnv = computeVocalBandEnvelope(vocalPcm, sr, 25);
+  assert.equal(bassEnv.hopMs, 25);
+  assert.equal(bassEnv.db.length, 40);
+  assert.equal(vocalEnv.db.length, 40);
+  // 1000 Hz vocal signal should stay at least 15 dB hotter than 80 Hz bass rumble
+  assert.ok(
+    vocalEnv.db[20] - bassEnv.db[20] >= 15,
+    `Expected >=15 dB vocal/bass separation, got vocal=${vocalEnv.db[20]} bass=${bassEnv.db[20]}`
+  );
+});
+
+test("word-align uses Irish syllables, ABAIR /subtitles utterances, pause-to-punctuation DP, and active-speech warping", () => {
+  // 1. Irish syllable weighting reduces digraph/lenition inflation vs multi-syllable/currency words
+  assert.ok(estimateIrishWordWeight("chomh") < estimateIrishWordWeight("Gaeltachta"));
+  assert.ok(estimateIrishWordWeight("beidh") < estimateIrishWordWeight("deontas"));
+  assert.ok(estimateIrishWordWeight("fhéin") < 1.6);
+  assert.ok(estimateIrishWordWeight("€8,000") >= 4.5);
+  assert.ok(estimateIrishWordWeight("RTÉ") >= 3.0);
+
+  // 2. normalizeAbairSubtitlesTranscript sorts, clamps, and joins utterances
+  const norm = normalizeAbairSubtitlesTranscript(
+    [
+      { startTimeSeconds: 5.0, endTimeSeconds: 10.4, text: "Bhfuil sibh réidh?", speaker: "SPEAKER_01" },
+      { startTimeSeconds: 0.03, endTimeSeconds: 3.4, text: "Dia dhuit a chairde.", speaker: "SPEAKER_00" },
+      { startTimeSeconds: 4.0, endTimeSeconds: 4.2, text: "   ", speaker: "SPEAKER_00" },
+    ],
+    10.0
+  );
+  assert.equal(norm.utterances.length, 2);
+  assert.equal(norm.utterances[0].startSec, 0.03);
+  assert.equal(norm.utterances[1].endSec, 10.0);
+  assert.equal(norm.text, "Dia dhuit a chairde. Bhfuil sibh réidh?");
+
+  // 3. Multi-utterance alignment preserves exact inter-utterance gap (3.4s -> 5.0s)
+  const multi = alignSegmentWords({
+    startUtcMs: 100_000,
+    endUtcMs: 110_000,
+    utterances: norm.utterances,
+  });
+  const tokensMulti = multi.ga.split(/\s+/);
+  assert.equal(multi.wt.length, tokensMulti.length * 2);
+  // Word #3 ("chairde.") ends at <= 3400ms; word #4 ("Bhfuil") starts at >= 5000ms
+  assert.ok(multi.wt[3 * 2 + 1] <= 3450, `Expected utterance 0 end <= 3450ms, got ${multi.wt[7]}`);
+  assert.ok(multi.wt[4 * 2] >= 4950, `Expected utterance 1 start >= 4950ms, got ${multi.wt[8]}`);
+
+  // 4. Pause-to-punctuation DP snapping inside a single 10s utterance with a 600ms silence at 6.0s-6.6s
+  // 400 bins @ 25ms = 10,000ms
+  const dbWithPause = new Float32Array(400).fill(-14);
+  for (let b = 240; b < 264; b++) dbWithPause[b] = -52; // 6000ms..6600ms acoustic pause
+  const snapped = alignSegmentWords({
+    startUtcMs: 200_000,
+    endUtcMs: 210_000,
+    gaText: "Tá an aimsir go breá anseo i gConamara inniu. Beidh fearthainn ann amárach.",
+    vocalEnv: { hopMs: 25, db: dbWithPause },
+  });
+  const snappedTokens = snapped.ga.split(/\s+/);
+  const periodIdx = snappedTokens.indexOf("inniu.");
+  assert.equal(snapped.wt.length, snappedTokens.length * 2);
+  const beforePeriodEnd = snapped.wt[periodIdx * 2 + 1];
+  const afterPeriodStart = snapped.wt[(periodIdx + 1) * 2];
+  assert.ok(
+    beforePeriodEnd >= 5850 && beforePeriodEnd <= 6150,
+    `Expected period word to end near pause onset 6000ms, got ${beforePeriodEnd}`
+  );
+  assert.ok(
+    afterPeriodStart >= 6450 && afterPeriodStart <= 6750,
+    `Expected next sentence to start near pause end 6600ms, got ${afterPeriodStart}`
+  );
+
+  // 5. Unpunctuated mid-clause breath/hesitation (4.0s-5.0s) warps speech clock around silence
+  const dbWithBreath = new Float32Array(400).fill(-14);
+  for (let b = 160; b < 200; b++) dbWithBreath[b] = -52; // 1000ms breath with zero punctuation
+  const warped = alignSegmentWords({
+    startUtcMs: 250_000,
+    endUtcMs: 260_000,
+    gaText: "Tá an aimsir go breá anseo i gConamara inniu",
+    vocalEnv: { hopMs: 25, db: dbWithBreath },
+  });
+  const unwarped = alignSegmentWords({
+    startUtcMs: 250_000,
+    endUtcMs: 260_000,
+    gaText: "Tá an aimsir go breá anseo i gConamara inniu",
+  });
+  assert.equal(warped.wt.length, 18);
+  // Pre-breath word #5 stays before the 4.0s silence; post-breath word #7 jumps past 5.0s silence
+  assert.ok(warped.wt[5 * 2] < 4000, `Expected pre-breath word before 4000ms, got ${warped.wt[10]}`);
+  assert.ok(
+    warped.wt[7 * 2] > 5000 && warped.wt[7 * 2] > unwarped.wt[7 * 2] + 200,
+    `Expected active-speech warping to jump past 4.0-5.0s breath, warped=${warped.wt[14]} unwarped=${unwarped.wt[14]}`
+  );
+
+  // 6. Loud constant music bed (low dynamic range < 6 dB) degrades safely with monotonic timings
+  const flatMusicDb = new Float32Array(400).fill(-12);
+  const safeFlat = alignSegmentWords({
+    startUtcMs: 300_000,
+    endUtcMs: 310_000,
+    gaText: "Tá fáilte romhaibh go dtí an clár seo anocht",
+    vocalEnv: { hopMs: 25, db: flatMusicDb },
+  });
+  assert.equal(safeFlat.wt.length, 18);
+  for (let i = 0; i < 9; i++) {
+    assert.ok(safeFlat.wt[i * 2 + 1] >= safeFlat.wt[i * 2]);
+    if (i > 0) assert.ok(safeFlat.wt[i * 2] >= safeFlat.wt[(i - 1) * 2 + 1]);
+  }
 });

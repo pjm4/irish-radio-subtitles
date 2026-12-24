@@ -656,7 +656,8 @@ private fun EditorialSubtitleCard(
                         syncedUtcMs >= card.startUtcMs - 400L &&
                         syncedUtcMs < wt.startUtcMs
                     val isCurrentWord = wordHighlightingEnabled && isActive && (
-                        (syncedUtcMs >= wt.startUtcMs && syncedUtcMs <= wt.endUtcMs) ||
+                        (syncedUtcMs >= wt.startUtcMs &&
+                            (syncedUtcMs < wt.endUtcMs || (wordIndex == timings.lastIndex && syncedUtcMs <= wt.endUtcMs))) ||
                             isLeadInFirstWord
                         )
                     val isSelectedWord = inspectedWord != null &&

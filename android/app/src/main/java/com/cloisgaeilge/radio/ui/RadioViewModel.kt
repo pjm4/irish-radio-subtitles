@@ -1097,7 +1097,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             spent = spent,
             cap = cap,
             left = left,
-            leftMinutesEst = prefs.getInt(KEY_CACHED_QUOTA_LEFT_MIN, (left / (64L * 60L)).toInt()),
+            leftMinutesEst = prefs.getInt(KEY_CACHED_QUOTA_LEFT_MIN, (left / (33L * 60L)).toInt()),
             updatedAtMs = updatedAtMs,
         )
     }

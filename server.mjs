@@ -1481,6 +1481,30 @@ let abairStatusInFlight = null;
 function invalidateAbairStatusCache() {
   abairStatusCache = { data: null, status: 200, expiresAt: 0 };
 }
+export function sanitizeAbairStatus(data) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return data;
+  const quota = data.quota && typeof data.quota === "object" ? data.quota : {};
+  const spentRaw = Number(
+    data.tokens_spent_today ?? data.tokensSpentToday ?? quota.tokens_spent_today ?? data.token_spent ?? 0
+  );
+  const capRaw = Number(
+    data.daily_cap ?? data.dailyCap ?? quota.daily_cap ?? data.token_cap ?? 100000
+  );
+  const spent = Number.isFinite(spentRaw) ? Math.max(0, spentRaw) : 0;
+  const cap = Number.isFinite(capRaw) ? Math.max(0, capRaw) : 100000;
+  const rawLeft = Number(data.tokens_left ?? quota.tokens_left ?? data.token_left);
+  const left = Number.isFinite(rawLeft) ? Math.max(0, rawLeft) : Math.max(0, cap - spent);
+  const resetSec = Number(data.seconds_until_reset ?? quota.seconds_until_reset);
+  return {
+    tier: String(data.tier ?? data.type ?? data.key?.tier ?? "basic"),
+    status: String(data.status ?? data.key?.status ?? "active"),
+    tokens_spent_today: spent,
+    daily_cap: cap,
+    tokens_left: left,
+    seconds_until_reset: Number.isFinite(resetSec) ? resetSec : null,
+  };
+}
+
 async function getCachedAbairStatus() {
   const now = Date.now();
   if (abairStatusCache.data && now < abairStatusCache.expiresAt) {
@@ -1504,16 +1528,7 @@ async function getCachedAbairStatus() {
       }
       const isObject = Boolean(data && typeof data === "object" && !Array.isArray(data));
       if (r.ok && isObject) {
-        const sanitized = IS_PROD
-          ? {
-              tier: data.tier,
-              status: data.status,
-              token_spent: data.token_spent,
-              token_cap: data.token_cap,
-              token_left: data.token_left,
-              seconds_until_reset: data.seconds_until_reset,
-            }
-          : data;
+        const sanitized = IS_PROD ? sanitizeAbairStatus(data) : data;
         abairStatusCache = { data: sanitized, status: r.status, expiresAt: Date.now() + ABAIR_STATUS_CACHE_TTL_MS };
         return { status: r.status, data: sanitized };
       }

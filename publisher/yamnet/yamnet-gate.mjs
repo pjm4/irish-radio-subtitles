@@ -85,6 +85,52 @@ export function computeLogRmsEnvelope(pcm, sampleRate = YAMNET_SAMPLE_RATE, hopM
   return Buffer.from(out.buffer, out.byteOffset, out.byteLength).toString("base64");
 }
 
+// Compute high-resolution 25ms (40 Hz) vocal-band (300-3400 Hz) log-RMS envelope in dBFS
+// for intra-card pause detection and active-speech word alignment (internal RAM only).
+export function computeVocalBandEnvelope(pcm, sampleRate = YAMNET_SAMPLE_RATE, hopMs = 25) {
+  if (!pcm || pcm.length === 0 || !sampleRate) return null;
+  const hopSamples = Math.max(1, Math.round((sampleRate * hopMs) / 1000));
+  const numBins = Math.floor(pcm.length / hopSamples);
+  if (numBins < 4) return null;
+
+  // Cascaded 2-stage 1st-order high-pass (300 Hz) + 1st-order low-pass (3400 Hz):
+  // attenuates bass/rumble (~-24 dB @ 80 Hz) and cymbal hiss while passing vocal formants cleanly.
+  const dt = 1 / sampleRate;
+  const rcHp = 1 / (2 * Math.PI * 300);
+  const aHp = rcHp / (rcHp + dt);
+  const rcLp = 1 / (2 * Math.PI * 3400);
+  const aLp = dt / (rcLp + dt);
+
+  let hp1PrevX = 0;
+  let hp1PrevY = 0;
+  let hp2PrevX = 0;
+  let hp2PrevY = 0;
+  let lpPrevY = 0;
+
+  const db = new Float32Array(numBins);
+  for (let b = 0; b < numBins; b++) {
+    const start = b * hopSamples;
+    const end = start + hopSamples;
+    let sumSq = 0;
+    for (let s = start; s < end; s++) {
+      const x = pcm[s];
+      const hp1 = aHp * (hp1PrevY + x - hp1PrevX);
+      hp1PrevX = x;
+      hp1PrevY = hp1;
+      const hp2 = aHp * (hp2PrevY + hp1 - hp2PrevX);
+      hp2PrevX = hp1;
+      hp2PrevY = hp2;
+      const bp = lpPrevY + aLp * (hp2 - lpPrevY);
+      lpPrevY = bp;
+      sumSq += bp * bp;
+    }
+    const rms = Math.sqrt(sumSq / hopSamples);
+    const valDb = rms > 1e-6 ? 20 * Math.log10(rms) : -60;
+    db[b] = Math.max(-60, Math.min(0, valDb));
+  }
+  return { hopMs, db };
+}
+
 function maxAtIndices(scores, offset, indices) {
   let m = 0;
   for (let i = 0; i < indices.length; i++) {
@@ -511,6 +557,7 @@ export async function classifyAacWithYamnet(
 
   const rmsDb = computeRmsDb(pcm16k);
   const env = computeLogRmsEnvelope(pcm16k, YAMNET_SAMPLE_RATE, 50);
+  const vocalEnv = computeVocalBandEnvelope(pcm16k, YAMNET_SAMPLE_RATE, 25);
   const actualDurSec = Number(durationSec) || pcm16k.length / YAMNET_SAMPLE_RATE;
 
   // Serialize ONNX inference so concurrent publisher batches never multiply native RAM arenas
@@ -534,6 +581,7 @@ export async function classifyAacWithYamnet(
       return {
         ...result,
         env,
+        vocalEnv,
         decoder: st.decoderKind,
         decodeMs,
         inferMs,

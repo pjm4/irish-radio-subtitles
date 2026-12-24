@@ -5,6 +5,7 @@ import com.cloisgaeilge.radio.data.IrishIdiomMatcher
 import com.cloisgaeilge.radio.data.IrishMutationHelper
 import com.cloisgaeilge.radio.data.SubtitleSegment
 import com.cloisgaeilge.radio.data.computeWordTimings
+import com.cloisgaeilge.radio.data.estimateIrishWordWeight
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -76,6 +77,40 @@ class IrishLanguageHelpersTest {
             assertTrue(timings[i].startUtcMs >= timings[i - 1].startUtcMs)
             assertTrue(timings[i].endUtcMs >= timings[i].startUtcMs)
         }
+    }
+
+    @Test
+    fun computeWordTimingsPrefersValidPublisherWordTimingsAndFallsBackOnMismatch() {
+        val seg = SubtitleSegment(
+            id = 2,
+            seq = 2,
+            startUtcMs = 10_000L,
+            endUtcMs = 20_000L,
+            speechStartUtcMs = 10_050L,
+            speechEndUtcMs = 19_500L,
+            isMusic = false,
+            ga = "Dia dhuit. Bhfuil tú réidh?",
+            en = "Hello. Are you ready?",
+            wordTimingsRelMs = listOf(50, 500, 520, 1200, 3500, 4100, 4120, 4700, 4750, 5600),
+        )
+        val timings = computeWordTimings(seg)
+        assertEquals(5, timings.size)
+        assertEquals(10_050L, timings[0].startUtcMs)
+        assertEquals(11_200L, timings[1].endUtcMs)
+        // Acoustic pause between "dhuit." (11_200) and "Bhfuil" (13_500) preserved verbatim
+        assertEquals(13_500L, timings[2].startUtcMs)
+        assertEquals(15_600L, timings[4].endUtcMs)
+
+        // Mismatched or non-monotonic wt safely falls back to Irish syllable interpolation
+        val badSeg = seg.copy(wordTimingsRelMs = listOf(50, 500, 400, 300))
+        val fallback = computeWordTimings(badSeg)
+        assertEquals(5, fallback.size)
+        assertEquals(10_050L, fallback.first().startUtcMs)
+        assertEquals(19_500L, fallback.last().endUtcMs)
+
+        // Irish syllable weights penalize silent digraphs vs multi-syllable/currency words
+        assertTrue(estimateIrishWordWeight("chomh") < estimateIrishWordWeight("Gaeltachta"))
+        assertTrue(estimateIrishWordWeight("€8,000") >= 4.5)
     }
 
     @Test

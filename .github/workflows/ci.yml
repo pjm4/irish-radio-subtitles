@@ -27,6 +27,7 @@ jobs:
           node --check server.mjs
           node --check ad-cache.mjs
           node --check publisher/hls-publisher.mjs
+          node --check publisher/word-align.mjs
           node --check publisher/yamnet/yamnet-gate.mjs
           node --check publisher/yamnet/download-model.mjs
           node --check publisher/yamnet/shadow-bench.mjs
@@ -42,6 +43,7 @@ jobs:
             server.mjs \
             ad-cache.mjs \
             publisher/hls-publisher.mjs \
+            publisher/word-align.mjs \
             publisher/yamnet/yamnet-gate.mjs \
             publisher/yamnet/download-model.mjs \
             publisher/yamnet/shadow-bench.mjs \

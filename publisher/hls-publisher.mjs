@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { findFingerprintMatchInEntries, indexAdtsHashes, parseAdtsFrames } from "../ad-cache.mjs";
 import { writeFileAtomicAsync, writeFileAtomicSync } from "../lib/atomic-fs.mjs";
 import { computeBuildInfo } from "../lib/build-info.mjs";
+import { alignSegmentWords } from "./word-align.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -98,7 +99,7 @@ const PRESENCE_URL =
 
 // Number of 10s HLS segments to group per transcription call (1 = ~10s low latency, 2 = ~20s fewer Gemini calls)
 const HLS_PAIR_SEGMENTS = Math.max(1, Math.min(2, Number(process.env.HLS_PAIR_SEGMENTS || 1)));
-const MIN_ABAIR_SEGMENT_TOKENS = Math.max(700, HLS_PAIR_SEGMENTS * 700);
+const MIN_ABAIR_SEGMENT_TOKENS = Math.max(380, HLS_PAIR_SEGMENTS * 380);
 const MAX_CONCURRENT_BATCHES = Math.max(1, Math.min(3, Number(process.env.HLS_CONCURRENCY || 3)));
 const MAX_RETAINED_SEGMENTS = Math.max(20, Number(process.env.HLS_MAX_SEGMENTS || 120));
 const POLL_INTERVAL_MS = 2000;
@@ -384,7 +385,7 @@ async function fetchAbairQuotaSummary(force = false) {
       spent,
       cap,
       left,
-      leftMinutesEst: Math.floor(left / (64 * 60)),
+      leftMinutesEst: Math.floor(left / (33 * 60)),
       secondsUntilReset: Number.isFinite(rawResetSec) && rawResetSec > 0 ? rawResetSec : null,
       updatedAtMs: Date.now(),
     };
@@ -1117,7 +1118,180 @@ function isAbairQuotaOrAuthError(status, message = "", data = null) {
   return status === 401 || status === 403;
 }
 
-async function transcribeWithAbair(audioBuf, fileName, mimeType, signal = null) {
+export function normalizeAbairSubtitlesTranscript(rawTranscript, durationSec = 10) {
+  const maxSec = Math.max(0.5, Number(durationSec) || 10);
+  if (!Array.isArray(rawTranscript) || rawTranscript.length === 0) {
+    return { text: "", utterances: [] };
+  }
+  const utterances = [];
+  for (let i = 0; i < rawTranscript.length; i++) {
+    const seg = rawTranscript[i];
+    const text = String(seg?.text || "").trim();
+    if (!text) continue;
+    const rawStart = Number(seg?.startTimeSeconds);
+    const rawEnd = Number(seg?.endTimeSeconds);
+    const startSec = Number.isFinite(rawStart) ? Math.max(0, Math.min(maxSec, rawStart)) : 0;
+    const endSec = Number.isFinite(rawEnd)
+      ? Math.max(startSec + 0.05, Math.min(maxSec, rawEnd))
+      : maxSec;
+    utterances.push({
+      startSec: Number(startSec.toFixed(3)),
+      endSec: Number(Math.min(maxSec, endSec).toFixed(3)),
+      text,
+      speaker: String(seg?.speaker || "").trim(),
+    });
+  }
+  utterances.sort((a, b) => a.startSec - b.startSec);
+  const text = utterances.map((u) => u.text).join(" ").trim();
+  return { text, utterances };
+}
+
+let abairSubtitlesQueue = Promise.resolve();
+
+function enqueueAbairSubtitles(fn, signal = null) {
+  const run = abairSubtitlesQueue.then(async () => {
+    if (shutdownController.signal.aborted || signal?.aborted) {
+      throw new Error("ABAIR subtitles request aborted");
+    }
+    return await fn();
+  });
+  abairSubtitlesQueue = run.catch(() => {});
+  return run;
+}
+
+async function deleteAbairSubtitleJob(jobId, fileName) {
+  if (jobId === undefined || jobId === null || jobId === "") return;
+  try {
+    await fetch(`${ABAIR_BASE}/subtitles/delete`, {
+      method: "POST",
+      headers: {
+        "abair-api-key": ABAIR_API_KEY,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ id: jobId, name: fileName }),
+      signal: AbortSignal.timeout(2500),
+    });
+  } catch {}
+}
+
+async function transcribeWithAbairSubtitles(audioBuf, fileName, mimeType, durationSec = 10, signal = null) {
+  // Serialize /v4/subtitles jobs (1 in-flight per API key) because ABAIR's async Fotheidil
+  // queue stalls when multiple jobs are submitted concurrently while solo jobs finish in ~4-6s.
+  return enqueueAbairSubtitles(async () => {
+    const form = new FormData();
+    form.append("file", new Blob([audioBuf], { type: mimeType }), fileName);
+    form.append("fileName", fileName);
+    const postRes = await fetch(`${ABAIR_BASE}/subtitles`, {
+      method: "POST",
+      headers: { "abair-api-key": ABAIR_API_KEY },
+      body: form,
+      signal: fetchSignal(10000, signal),
+    });
+    const postData = await postRes.json().catch(() => ({}));
+    if (!postRes.ok) {
+      const msg = postData?.message || postData?.error || `ABAIR /subtitles HTTP ${postRes.status}`;
+      const err = new Error(msg);
+      err.source = "abair";
+      err.httpStatus = postRes.status;
+      err.isQuotaError = isAbairQuotaOrAuthError(postRes.status, msg, postData);
+      throw err;
+    }
+    const jobId = postData?.id;
+    if (jobId === undefined || jobId === null || jobId === "") {
+      const err = new Error("ABAIR /subtitles returned no job id");
+      err.source = "abair";
+      throw err;
+    }
+
+    try {
+      const pollDeadlineMs = Date.now() + 12000;
+      let finalStatus = null;
+      let earlyTranscript = null;
+      while (Date.now() < pollDeadlineMs) {
+        await sleepAbortable(400, signal);
+        if (shutdownController.signal.aborted || signal?.aborted) {
+          throw new Error("ABAIR subtitles poll aborted");
+        }
+        const pRes = await fetch(`${ABAIR_BASE}/subtitles/${encodeURIComponent(String(jobId))}`, {
+          headers: { "abair-api-key": ABAIR_API_KEY },
+          signal: fetchSignal(6000, signal),
+        });
+        const pData = await pRes.json().catch(() => ({}));
+        if (!pRes.ok) {
+          const msg = pData?.message || pData?.error || `ABAIR /subtitles status HTTP ${pRes.status}`;
+          const err = new Error(msg);
+          err.source = "abair";
+          err.httpStatus = pRes.status;
+          err.isQuotaError = isAbairQuotaOrAuthError(pRes.status, msg, pData);
+          throw err;
+        }
+        finalStatus = pData;
+        if (pData.status === "completed") break;
+        if (pData.status === "error") {
+          const err = new Error(pData?.error || "ABAIR /subtitles job failed");
+          err.source = "abair";
+          throw err;
+        }
+        // Once ASR reaches 100%, probe /transcript immediately instead of waiting on unused .webm
+        // audio extraction (which can stall at ext=99 even after recognition finished).
+        if (Number(pData.recognition_progress) >= 100) {
+          const earlyRes = await fetch(`${ABAIR_BASE}/subtitles/${encodeURIComponent(String(jobId))}/transcript`, {
+            headers: { "abair-api-key": ABAIR_API_KEY },
+            signal: fetchSignal(6000, signal),
+          });
+          if (earlyRes.ok) {
+            const earlyData = await earlyRes.json().catch(() => null);
+            if (earlyData && Array.isArray(earlyData.transcript)) {
+              earlyTranscript = earlyData;
+              break;
+            }
+          } else if (earlyRes.status !== 409) {
+            const errData = await earlyRes.json().catch(() => ({}));
+            const msg = errData?.message || errData?.error || `ABAIR /subtitles transcript HTTP ${earlyRes.status}`;
+            const err = new Error(msg);
+            err.source = "abair";
+            err.httpStatus = earlyRes.status;
+            err.isQuotaError = isAbairQuotaOrAuthError(earlyRes.status, msg, errData);
+            throw err;
+          }
+        }
+      }
+
+      if (!earlyTranscript && finalStatus?.status !== "completed") {
+        const err = new Error(
+          `ABAIR /subtitles poll timed out (status=${finalStatus?.status ?? "none"}, ` +
+          `ext=${finalStatus?.audio_extraction_progress ?? "?"}, rec=${finalStatus?.recognition_progress ?? "?"})`
+        );
+        err.source = "abair";
+        throw err;
+      }
+
+      let tData = earlyTranscript;
+      if (!tData) {
+        const tRes = await fetch(`${ABAIR_BASE}/subtitles/${encodeURIComponent(String(jobId))}/transcript`, {
+          headers: { "abair-api-key": ABAIR_API_KEY },
+          signal: fetchSignal(6000, signal),
+        });
+        tData = await tRes.json().catch(() => ({}));
+        if (!tRes.ok) {
+          const msg = tData?.message || tData?.error || `ABAIR /subtitles transcript HTTP ${tRes.status}`;
+          const err = new Error(msg);
+          err.source = "abair";
+          err.httpStatus = tRes.status;
+          err.isQuotaError = isAbairQuotaOrAuthError(tRes.status, msg, tData);
+          throw err;
+        }
+      }
+
+      const norm = normalizeAbairSubtitlesTranscript(tData?.transcript, durationSec);
+      return { text: norm.text, utterances: norm.utterances, source: "subtitles" };
+    } finally {
+      await deleteAbairSubtitleJob(jobId, fileName);
+    }
+  }, signal);
+}
+
+async function transcribeWithAbairBatch(audioBuf, fileName, mimeType, signal = null) {
   for (let attempt = 0; attempt < 2; attempt++) {
     if (shutdownController.signal.aborted || signal?.aborted) {
       throw new Error("ABAIR request aborted");
@@ -1141,7 +1315,7 @@ async function transcribeWithAbair(audioBuf, fileName, mimeType, signal = null) 
         err.isQuotaError = isAbairQuotaOrAuthError(res.status, msg, data);
         throw err;
       }
-      return String(data.text || "").trim();
+      return { text: String(data.text || "").trim(), utterances: [], source: "batch" };
     } catch (err) {
       if (shutdownController.signal.aborted || signal?.aborted) throw err;
       if (err && !err.source) err.source = "abair";
@@ -1152,7 +1326,21 @@ async function transcribeWithAbair(audioBuf, fileName, mimeType, signal = null) 
       throw err;
     }
   }
-  return "";
+  return { text: "", utterances: [], source: "batch" };
+}
+
+async function transcribeWithAbair(audioBuf, fileName, mimeType, durationSec = 10, signal = null) {
+  try {
+    return await transcribeWithAbairSubtitles(audioBuf, fileName, mimeType, durationSec, signal);
+  } catch (subErr) {
+    if (shutdownController.signal.aborted || signal?.aborted || subErr?.isQuotaError) {
+      throw subErr;
+    }
+    console.warn(
+      `ABAIR /subtitles fallback to /recognition/batch (${fileName}): ${subErr?.message || subErr}`
+    );
+    return await transcribeWithAbairBatch(audioBuf, fileName, mimeType, signal);
+  }
 }
 
 export async function translateIrish(gaText, signal = null) {
@@ -1753,7 +1941,7 @@ async function runPublisher() {
     return queuedAny;
   };
 
-  const BATCH_DEADLINE_MS = 28000;
+  const BATCH_DEADLINE_MS = 34000;
   const launchBatchWorker = (batch, epochAtStart) => {
     const order = nextBatchOrder++;
     const startUtcMs = batch[0].startUtcMs;
@@ -1868,11 +2056,24 @@ async function runPublisher() {
           return;
         }
         let gaRaw = batch[0]._cachedGa;
+        let utterances = batch[0]._cachedUtterances || [];
+        let abairSource = batch[0]._cachedAbairSource || "subtitles";
         if (!gaRaw) {
           const tAbair = Date.now();
-          gaRaw = await transcribeWithAbair(combinedAac, `rnag_hls_${batch[0].seq}.aac`, "audio/aac", batchDeadlineSignal);
+          const asrRes = await transcribeWithAbair(
+            combinedAac,
+            `rnag_hls_${batch[0].seq}.aac`,
+            "audio/aac",
+            batchDurSec,
+            batchDeadlineSignal
+          );
           abairMs = Date.now() - tAbair;
+          gaRaw = asrRes.text;
+          utterances = asrRes.utterances || [];
+          abairSource = asrRes.source || "subtitles";
           batch[0]._cachedGa = gaRaw;
+          batch[0]._cachedUtterances = utterances;
+          batch[0]._cachedAbairSource = abairSource;
         }
         if (epochAtStart !== sessionEpoch || !running) {
           entry.kind = "discard";
@@ -1920,6 +2121,8 @@ async function runPublisher() {
         entry.kind = "speech";
         entry.gate = gate;
         entry.gaRaw = gaRaw;
+        entry.utterances = utterances;
+        entry.abairSource = abairSource;
         entry.tr = tr;
         entry.timings = { totalMs: Date.now() - tStart, gateMs, abairMs, trMs };
       } catch (segErr) {
@@ -2073,7 +2276,18 @@ async function runPublisher() {
             gaText: prevSeg.ga,
             nextIsMusic: true,
           });
-          prevSeg.speechEndUtcMs = trimmed.speechEndUtcMs;
+          if (trimmed.speechEndUtcMs < prevSeg.speechEndUtcMs) {
+            const realigned = alignSegmentWords({
+              startUtcMs: prevSeg.startUtcMs,
+              endUtcMs: prevSeg.endUtcMs,
+              speechStartUtcMs: prevSeg.speechStartUtcMs,
+              speechEndUtcMs: trimmed.speechEndUtcMs,
+              gaText: prevSeg.ga,
+              fallbackEnvB64: prevSeg.env || "",
+            });
+            prevSeg.speechEndUtcMs = realigned.speechEndUtcMs;
+            if (realigned.wt.length > 0) prevSeg.wt = realigned.wt;
+          }
         }
         if (entry.category !== "noise") {
           if (entry.gate?.gateSource === "yamnet") {
@@ -2090,39 +2304,56 @@ async function runPublisher() {
         }
       } else if (entry.kind === "speech") {
         const prevIsMusic = Boolean(publishedSegments[publishedSegments.length - 1]?.isMusic);
+        const utts = Array.isArray(entry.utterances) ? entry.utterances : [];
+        const hasTimedUtts = utts.length > 0;
+        const hintStartSec = hasTimedUtts ? utts[0].startSec : entry.gate.speechStartSec;
+        const hintEndSec = hasTimedUtts ? utts[utts.length - 1].endSec : entry.gate.speechEndSec;
         const span = computeSpeechSpanUtcMs({
           startUtcMs: entry.startUtcMs,
           endUtcMs: entry.endUtcMs,
-          speechStartSec: entry.gate.speechStartSec,
-          speechEndSec: entry.gate.speechEndSec,
+          speechStartSec: hintStartSec,
+          speechEndSec: hintEndSec,
           gaText: entry.gaRaw,
           prevIsMusic,
+        });
+        const aligned = alignSegmentWords({
+          startUtcMs: entry.startUtcMs,
+          endUtcMs: entry.endUtcMs,
+          speechStartUtcMs: span.speechStartUtcMs,
+          speechEndUtcMs: span.speechEndUtcMs,
+          gaText: entry.gaRaw,
+          utterances: hasTimedUtts ? utts : null,
+          vocalEnv: entry.gate?.yamnet?.vocalEnv || null,
+          fallbackEnvB64: segEnv || "",
         });
         item = {
           id: nextSegId++,
           seq: entry.batch[0].seq,
           startUtcMs: entry.startUtcMs,
           endUtcMs: entry.endUtcMs,
-          speechStartUtcMs: span.speechStartUtcMs,
-          speechEndUtcMs: span.speechEndUtcMs,
+          speechStartUtcMs: aligned.speechStartUtcMs,
+          speechEndUtcMs: aligned.speechEndUtcMs,
           isMusic: false,
           isAd: Boolean(entry.tr.isAd),
-          ga: entry.gaRaw,
+          ga: aligned.ga || entry.gaRaw,
           en: entry.tr.en,
           notes: entry.tr.notes,
           fp: entry.fp,
+          ...(aligned.wt.length > 0 ? { wt: aligned.wt } : {}),
           ...(segEnv ? { env: segEnv } : {}),
         };
         const spanTag =
           item.speechStartUtcMs > entry.startUtcMs || item.speechEndUtcMs < entry.endUtcMs
             ? ` [speech ${((item.speechStartUtcMs - entry.startUtcMs) / 1000).toFixed(1)}-${((item.speechEndUtcMs - entry.startUtcMs) / 1000).toFixed(1)}s]`
             : "";
+        const uttTag = utts.length > 1 ? ` [${utts.length}u]` : "";
         const tm = entry.timings;
         const gatePrefix = entry.gate?.gateSource === "yamnet" ? "y" : "g";
+        const asrPrefix = entry.abairSource === "batch" ? "ab" : "as";
         const timingTag = tm
-          ? ` (${(tm.totalMs / 1000).toFixed(1)}s: ${gatePrefix}${(tm.gateMs / 1000).toFixed(1)} a${(tm.abairMs / 1000).toFixed(1)} t${(tm.trMs / 1000).toFixed(1)})`
+          ? ` (${(tm.totalMs / 1000).toFixed(1)}s: ${gatePrefix}${(tm.gateMs / 1000).toFixed(1)} ${asrPrefix}${(tm.abairMs / 1000).toFixed(1)} t${(tm.trMs / 1000).toFixed(1)})`
           : "";
-        console.log(`Segment #${entry.batch[0].seq}${item.isAd ? " [AD]" : ""}${spanTag}${timingTag}: ${item.ga.slice(0, 72)}`);
+        console.log(`Segment #${entry.batch[0].seq}${item.isAd ? " [AD]" : ""}${uttTag}${spanTag}${timingTag}: ${item.ga.slice(0, 72)}`);
       }
 
       if (item) {

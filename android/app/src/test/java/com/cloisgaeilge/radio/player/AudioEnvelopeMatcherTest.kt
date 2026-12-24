@@ -144,7 +144,7 @@ class AudioEnvelopeMatcherTest {
         assertTrue(low.isLow)
         assertFalse(low.isExhausted)
 
-        val depletedByTokens = AbairQuota(status = "active", spent = 99_500L, cap = 100_000L, left = 500L)
+        val depletedByTokens = AbairQuota(status = "active", spent = 99_700L, cap = 100_000L, left = 300L)
         assertTrue(depletedByTokens.isExhausted)
         assertTrue(depletedByTokens.isLow)
 

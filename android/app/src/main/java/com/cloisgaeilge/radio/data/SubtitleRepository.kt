@@ -483,7 +483,7 @@ class SubtitleRepository {
             else -> (cap - spent).coerceAtLeast(0L)
         }
         val leftMin = if (obj.has("leftMinutesEst")) obj.optInt("leftMinutesEst", 0)
-        else (left / (64L * 60L)).toInt()
+        else (left / (33L * 60L)).toInt()
         val tier = obj.optString("tier", obj.optString("type", "BASIC")).uppercase()
         val status = obj.optString("status", "active")
         val updatedAtMs = obj.optLong("updatedAtMs", fallbackUpdatedAtMs)
@@ -534,6 +534,23 @@ class SubtitleRepository {
                             }
                         }
                     }
+                    val wtArr = obj.optJSONArray("wt")
+                    val wordTimingsRelMs = if (wtArr != null && wtArr.length() >= 2 && wtArr.length() % 2 == 0 && wtArr.length() <= 512) {
+                        buildList(wtArr.length()) {
+                            var ok = true
+                            for (w in 0 until wtArr.length()) {
+                                val v = wtArr.optInt(w, -1)
+                                if (v < 0) {
+                                    ok = false
+                                    break
+                                }
+                                add(v)
+                            }
+                            if (!ok) clear()
+                        }
+                    } else {
+                        emptyList()
+                    }
                     val startUtcMs = obj.optLong("startUtcMs", 0L)
                     val endUtcMs = obj.optLong("endUtcMs", 0L)
                     val speechStartUtcMs = obj.optLong("speechStartUtcMs", startUtcMs)
@@ -555,6 +572,7 @@ class SubtitleRepository {
                             notes = notes,
                             fingerprints = fingerprints,
                             audioEnvelopeB64 = obj.optString("env", "").trim(),
+                            wordTimingsRelMs = wordTimingsRelMs,
                         )
                     )
                 }
