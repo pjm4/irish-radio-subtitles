@@ -11,9 +11,9 @@ Licensed under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) for third
 
 ## Screenshots
 
-| Idle (Aran Linen) | Live Subtitles (Light) | Word Inspector | Live Subtitles (Dark) |
+| Live Subtitles & Phrase Notes | Multi-Speaker Dialogue | Word Inspector | Learning Settings |
 | :---: | :---: | :---: | :---: |
-| ![Clois Gaeilge idle screen in Aran Linen light theme](docs/screenshots/idle-light.png) | ![Clois Gaeilge live Irish and English subtitles with word highlighting and phrase notes in light theme](docs/screenshots/live-light.png) | ![Clois Gaeilge Word Inspector stripping Urú eclipsis mutation with contextual meaning and dictionary links](docs/screenshots/word-inspector-light.png) | ![Clois Gaeilge live Irish and English subtitles in Gaeltacht Night dark theme](docs/screenshots/live-dark.png) |
+| ![Clois Gaeilge live Irish and English subtitles with active word highlighting and phrase notes](docs/screenshots/live-light.png) | ![Clois Gaeilge multi-speaker dialogue turns with speaker rails and active word highlighting](docs/screenshots/dialogue-light.png) | ![Clois Gaeilge Word Inspector showing base headword, contextual meaning, and dictionary links](docs/screenshots/word-inspector-light.png) | ![Clois Gaeilge settings for Show, Blur, or Hide English subtitles, Light or Dark theme, and display toggles](docs/screenshots/settings-light.png) |
 
 > **Non-Affiliation Notice:** Screenshots show the Android client displaying live subtitles from **RTÉ Raidió na Gaeltachta** powered by **ABAIR** speech recognition. *Clois Gaeilge, Feic Gaeilge* is an independent open-source project and is **not affiliated with, endorsed by, or sponsored by RTÉ / RTÉ Raidió na Gaeltachta (RnaG), ABAIR / Trinity College Dublin (TCD), Foras na Gaeilge (Teanglann.ie / Foclóir.ie), or Google**. Broadcast names and third-party trademarks shown in screenshots belong to their respective owners.
 
