@@ -184,7 +184,6 @@ internal val LocalAudioLevelSource = staticCompositionLocalOf<AudioLevelSource?>
 @Composable
 fun MainScreen(
     viewModel: RadioViewModel,
-    onPlaybackStarted: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsState()
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -199,7 +198,6 @@ fun MainScreen(
             },
             onDismissSettings = { showSettings = false },
             onTogglePlay = {
-                if (!state.player.playWhenReady) onPlaybackStarted()
                 viewModel.toggleLivePlayback()
             },
             onStop = { viewModel.stopLivePlayback() },

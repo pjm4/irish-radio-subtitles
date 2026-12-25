@@ -1,5 +1,6 @@
 package com.cloisgaeilge.radio.player
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -67,13 +68,6 @@ object RadioPlaybackBridge {
         }
         startRequested = false
         lastSyncedActive = false
-    }
-
-    fun refreshNotificationIfActive() {
-        val currentService = runningService
-        if (isActive && currentService != null && !currentService.isStopping) {
-            currentService.postNotificationUpdate()
-        }
     }
 
     fun syncService(
@@ -211,6 +205,8 @@ class RadioPlaybackService : Service() {
         return START_NOT_STICKY
     }
 
+    // MediaStyle notifications linked to a MediaSession are exempt from POST_NOTIFICATIONS on Android 13+.
+    @SuppressLint("NotificationPermission")
     internal fun postNotificationUpdate() {
         mainHandler.post {
             if (isStopping || !RadioPlaybackBridge.isActive) {
