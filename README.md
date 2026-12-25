@@ -28,13 +28,13 @@ Licensed under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) for third
     <th align="center" width="25%">Learning Settings</th>
     <th align="center" width="25%">Gaeltacht Night (Dark)</th>
     <th align="center" width="25%">Music Pause (Ceol / Music)</th>
-    <th align="center" width="25%"></th>
+    <th align="center" width="25%">Live Subtitles (Dark)</th>
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/settings-light.png" width="195" alt="Clois Gaeilge settings for Show, Blur, or Hide English subtitles, Light or Dark theme, and display toggles" /></td>
     <td align="center"><img src="docs/screenshots/listening-dark.png" width="195" alt="Clois Gaeilge Gaeltacht Night dark mode listening live to RTÉ Raidió na Gaeltachta" /></td>
     <td align="center"><img src="docs/screenshots/music-dark.png" width="195" alt="Clois Gaeilge dark mode Ceol / Music pause card with harp artwork and live soundwave" /></td>
-    <td align="center"></td>
+    <td align="center"><img src="docs/screenshots/live-dark.png" width="195" alt="Clois Gaeilge dark mode live multi-speaker Irish and English subtitles with active word highlighting" /></td>
   </tr>
 </table>
 
