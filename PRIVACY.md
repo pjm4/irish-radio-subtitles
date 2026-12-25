@@ -37,4 +37,4 @@ The App does not knowingly collect personal information from children or any oth
 
 ## 5. Contact
 
-For privacy questions regarding the open-source project, open an issue on the project repository at [github.com/pjm4/irish-radio-subtitles](https://github.com/pjm4/irish-radio-subtitles/issues). If you connect to a third-party self-hosted deployment, contact that deployment's operator directly.
+For privacy questions regarding the App or the open-source project, email [cloisfeicgaeilge@gmail.com](mailto:cloisfeicgaeilge@gmail.com) or open an issue on the project repository at [github.com/pjm4/irish-radio-subtitles](https://github.com/pjm4/irish-radio-subtitles/issues). If you connect to a third-party self-hosted deployment, contact that deployment's operator directly.
