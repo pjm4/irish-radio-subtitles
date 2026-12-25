@@ -79,7 +79,7 @@ val debugBuildId: String = run {
 val releaseBuildId: String = configuredBuildId.ifBlank { "v$configuredVersionName" }
 
 android {
-    namespace = "com.cloisgaeilge.radio"
+    namespace = "eu.cloisfeicgaeilge"
     compileSdk {
         version = release(37) {
             minorApiLevel = 1

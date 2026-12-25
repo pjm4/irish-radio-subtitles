@@ -59,7 +59,7 @@ async function main() {
 
   while (collected < TARGET_SEGMENTS) {
     const plRes = await fetch(childUrl, {
-      headers: { "User-Agent": "CloisGaeilgeYamnetBench/1.0" },
+      headers: { "User-Agent": "CloisFeicGaeilgeYamnetBench/1.0" },
       signal: AbortSignal.timeout(10000),
     });
     if (!plRes.ok) {
@@ -83,7 +83,7 @@ async function main() {
       lastSeq = seg.seq;
 
       const segRes = await fetch(seg.url, {
-        headers: { "User-Agent": "CloisGaeilgeYamnetBench/1.0" },
+        headers: { "User-Agent": "CloisFeicGaeilgeYamnetBench/1.0" },
         signal: AbortSignal.timeout(12000),
       });
       if (!segRes.ok) continue;

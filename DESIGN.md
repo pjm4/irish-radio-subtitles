@@ -228,4 +228,4 @@ motion:
 
 ## Implementation
 
-The design tokens, typography, shapes, and motion specifications above are implemented in Jetpack Compose in `android/app/src/main/java/com/cloisgaeilge/radio/ui/` (theme palette, typography, editorial transcript cards, word-sync highlights, waveform strips, and settings sheets).
+The design tokens, typography, shapes, and motion specifications above are implemented in Jetpack Compose in `android/app/src/main/java/eu/cloisfeicgaeilge/ui/` (theme palette, typography, editorial transcript cards, word-sync highlights, waveform strips, and settings sheets).

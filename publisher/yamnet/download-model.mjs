@@ -46,7 +46,7 @@ async function downloadFirst(urls, outPath, minBytes, maxBytes, expectedSha256) 
       console.log(`Downloading ${url}...`);
       const res = await fetch(url, {
         redirect: "follow",
-        headers: { "User-Agent": "CloisGaeilgeYamnetSetup/1.0" },
+        headers: { "User-Agent": "CloisFeicGaeilgeYamnetSetup/1.0" },
         signal: AbortSignal.timeout(60000),
       });
       if (!res.ok) {

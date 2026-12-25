@@ -1,0 +1,1793 @@
+package eu.cloisfeicgaeilge.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import androidx.core.view.WindowCompat
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import eu.cloisfeicgaeilge.BuildConfig
+import eu.cloisfeicgaeilge.R
+import eu.cloisfeicgaeilge.data.AbairQuota
+import eu.cloisfeicgaeilge.data.InspectedWord
+import eu.cloisfeicgaeilge.data.computeWordTimings
+import eu.cloisfeicgaeilge.player.AudioLevelSource
+import eu.cloisfeicgaeilge.player.AudioLevels
+import eu.cloisfeicgaeilge.player.PlayerSnapshot
+import eu.cloisfeicgaeilge.player.RnagHlsPlayer
+import eu.cloisfeicgaeilge.ui.theme.AppThemeMode
+import eu.cloisfeicgaeilge.ui.theme.CloisFonts
+import eu.cloisfeicgaeilge.ui.theme.CloisTheme
+import java.text.NumberFormat
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal val LocalAudioLevelSource = staticCompositionLocalOf<AudioLevelSource?> { null }
+
+@Composable
+fun MainScreen(
+    viewModel: RadioViewModel,
+) {
+    val state by viewModel.uiState.collectAsState()
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+
+    CompositionLocalProvider(LocalAudioLevelSource provides viewModel.audioLevelSource) {
+        MainScreenContent(
+            state = state,
+            showSettings = showSettings,
+            onOpenSettings = {
+                viewModel.refreshAbairQuota()
+                showSettings = true
+            },
+            onDismissSettings = { showSettings = false },
+            onTogglePlay = {
+                viewModel.toggleLivePlayback()
+            },
+            onStop = { viewModel.stopLivePlayback() },
+            onBack10 = { viewModel.seekRelativeSec(-10) },
+            onScrubBehindSec = { sec -> viewModel.scrubBehindLiveSec(sec) },
+            onJumpLive = { viewModel.jumpToLive() },
+            onCycleSpeed = {
+                val speeds = listOf(1.0f, 1.15f, 0.85f)
+                val curIdx = speeds.indexOfFirst { abs(it - state.player.playbackSpeed) < 0.03f }
+                val next = speeds[(curIdx + 1).coerceAtLeast(0) % speeds.size]
+                viewModel.setPlaybackSpeed(next)
+            },
+            onSelectEnglishMode = { mode -> viewModel.setEnglishMode(mode) },
+            onSelectThemeMode = { mode -> viewModel.setThemeMode(mode) },
+            onCardTap = { card -> viewModel.onCardTap(card) },
+            onCardDoubleTap = { card -> viewModel.onCardDoubleTap(card) },
+            onWordClick = { card, word ->
+                viewModel.inspectWord(
+                    rawWord = word,
+                    contextSentence = card.primarySegment.ga,
+                    contextEnglish = card.primarySegment.en,
+                    cardKey = card.key,
+                )
+            },
+            onPhraseNoteClick = { card, note ->
+                viewModel.inspectPhraseNote(
+                    note = note,
+                    cardKey = card.key,
+                    contextSentence = card.primarySegment.ga,
+                    contextEnglish = card.primarySegment.en,
+                )
+            },
+            onDismissInspector = { viewModel.dismissInspector() },
+            onRetryFeed = { viewModel.retryFeed() },
+            onToggleWordHighlighting = { enabled -> viewModel.setWordHighlightingEnabled(enabled) },
+            onToggleAnimateWaveforms = { enabled -> viewModel.setAnimateWaveforms(enabled) },
+            onToggleCoachHints = { enabled -> viewModel.setCoachHintsEnabled(enabled) },
+            onRefreshQuota = { viewModel.refreshAbairQuota(silent = false) },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MainScreenContent(
+    state: RadioUiState,
+    showSettings: Boolean,
+    onOpenSettings: () -> Unit,
+    onDismissSettings: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onStop: () -> Unit,
+    onBack10: () -> Unit,
+    onScrubBehindSec: (Int) -> Unit,
+    onJumpLive: () -> Unit,
+    onCycleSpeed: () -> Unit,
+    onSelectEnglishMode: (EnglishDisplayMode) -> Unit,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+    onCardTap: (DisplayCard) -> Unit,
+    onCardDoubleTap: (DisplayCard) -> Unit,
+    onWordClick: (DisplayCard, String) -> Unit,
+    onPhraseNoteClick: (DisplayCard, String) -> Unit,
+    onDismissInspector: () -> Unit,
+    onRetryFeed: () -> Unit,
+    onToggleWordHighlighting: (Boolean) -> Unit,
+    onToggleAnimateWaveforms: (Boolean) -> Unit,
+    onToggleCoachHints: (Boolean) -> Unit,
+    onRefreshQuota: () -> Unit,
+) {
+    val colors = CloisTheme.colors
+    val listState = rememberLazyListState()
+    val scrolledMusicKeys = remember { mutableSetOf<String>() }
+    var lastAutoScrolledCardWasMusic by remember { mutableStateOf(false) }
+    var jumpToLiveScrollTick by remember { mutableIntStateOf(0) }
+    var followLatestAfterJump by remember { mutableStateOf(false) }
+    var streamContainerHeightPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+
+    val isIdleEmpty = !state.isSessionActive &&
+        state.cards.isEmpty() &&
+        state.adCards.isEmpty() &&
+        !state.player.isPlaying &&
+        !state.player.isBuffering &&
+        !state.player.hasBufferedAudio
+    val showingPreRollAdSubtitles = !state.hasEnteredBroadcast &&
+        state.player.isAdPlaying &&
+        state.adCards.isNotEmpty()
+    val displayedCards = if (showingPreRollAdSubtitles) state.adCards else state.cards
+    val displayedActiveCardKey = if (showingPreRollAdSubtitles) state.activeAdCardKey else state.activeCardKey
+    val displayedSyncedUtcMs = if (showingPreRollAdSubtitles) state.adPlaybackMs else state.syncedUtcMs
+    val showEmptyCenter = if (showingPreRollAdSubtitles) {
+        false
+    } else {
+        state.cards.isEmpty() || !state.hasEnteredBroadcast
+    }
+    val showGoLive = state.hasEnteredBroadcast &&
+        state.player.hasBufferedAudio &&
+        (!state.player.isLiveStreamActive || state.player.isBehindLive)
+    val gestureHintsEnabled = !state.coachHintsDismissed
+    val transportReserveDp = 124.dp
+    val streamTopPaddingDp = 10.dp
+    val visibleStreamHeightPx = (streamContainerHeightPx - with(density) { transportReserveDp.roundToPx() })
+        .coerceAtLeast(0)
+    val streamTopPaddingPx = with(density) { streamTopPaddingDp.roundToPx() }
+
+    // Auto-scroll to active card centered in the rolling viewport; scroll to a music section
+    // whenever playback enters it from speech (including replays), while staying put during
+    // ongoing music so users can browse earlier cards undisturbed.
+    LaunchedEffect(displayedActiveCardKey, showEmptyCenter) {
+        if (showEmptyCenter) {
+            scrolledMusicKeys.clear()
+            lastAutoScrolledCardWasMusic = false
+            return@LaunchedEffect
+        }
+        val key = displayedActiveCardKey ?: return@LaunchedEffect
+        val idx = displayedCards.indexOfFirst { it.key == key }
+        if (idx < 0) return@LaunchedEffect
+        val card = displayedCards[idx]
+        if (!card.isMusicGroup) {
+            scrolledMusicKeys.clear()
+            lastAutoScrolledCardWasMusic = false
+        } else if (!followLatestAfterJump) {
+            if (scrolledMusicKeys.contains(key) || lastAutoScrolledCardWasMusic) {
+                scrolledMusicKeys.add(key)
+                lastAutoScrolledCardWasMusic = true
+                return@LaunchedEffect
+            }
+            scrolledMusicKeys.add(key)
+            lastAutoScrolledCardWasMusic = true
+        } else {
+            scrolledMusicKeys.add(key)
+            lastAutoScrolledCardWasMusic = true
+        }
+        followLatestAfterJump = false
+        listState.animateScrollToCenteredItem(
+            idx = idx,
+            visibleStreamHeightPx = visibleStreamHeightPx,
+            topContentPaddingPx = streamTopPaddingPx,
+        )
+    }
+
+    // Explicit Go Live tap: immediately scroll to active card or very end of transcript
+    LaunchedEffect(jumpToLiveScrollTick) {
+        if (jumpToLiveScrollTick == 0 || showEmptyCenter) return@LaunchedEffect
+        scrolledMusicKeys.clear()
+        lastAutoScrolledCardWasMusic = false
+        followLatestAfterJump = true
+        if (state.cards.isNotEmpty()) {
+            val activeIdx = state.activeCardKey?.let { k -> state.cards.indexOfFirst { it.key == k } } ?: -1
+            val targetIdx = if (activeIdx >= 0) activeIdx else state.cards.lastIndex
+            listState.animateScrollToCenteredItem(
+                idx = targetIdx,
+                visibleStreamHeightPx = visibleStreamHeightPx,
+                topContentPaddingPx = streamTopPaddingPx,
+            )
+        }
+    }
+
+    // Follow newly appended trailing cards (e.g. gap or first post-pause live card) after Go Live
+    LaunchedEffect(state.cards.lastOrNull()?.key, showEmptyCenter) {
+        if (!showEmptyCenter && followLatestAfterJump && state.cards.isNotEmpty()) {
+            val activeIdx = state.activeCardKey?.let { k -> state.cards.indexOfFirst { it.key == k } } ?: -1
+            val targetIdx = if (activeIdx >= 0) activeIdx else state.cards.lastIndex
+            listState.animateScrollToCenteredItem(
+                idx = targetIdx,
+                visibleStreamHeightPx = visibleStreamHeightPx,
+                topContentPaddingPx = streamTopPaddingPx,
+            )
+        }
+    }
+
+    val isQuotaExhausted = state.abairQuota?.isExhausted == true
+    LaunchedEffect(isQuotaExhausted, showEmptyCenter) {
+        if (isQuotaExhausted && !showEmptyCenter) {
+            listState.animateScrollToCenteredItem(
+                idx = state.cards.size,
+                visibleStreamHeightPx = visibleStreamHeightPx,
+                topContentPaddingPx = streamTopPaddingPx,
+            )
+        }
+    }
+
+    val hasError = state.feedError != null || state.player.errorMessage != null
+
+    Scaffold(
+        containerColor = colors.surface,
+        topBar = {
+            BrandHeader(
+                isLowQuota = state.abairQuota?.isLow == true,
+                hasError = hasError,
+                onOpenSettings = onOpenSettings,
+            )
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .displayCutoutPadding(),
+        ) {
+            if (isIdleEmpty) {
+                IdleHeroStage(
+                    attribution = state.attribution,
+                    errorMessage = state.player.errorMessage ?: state.feedError,
+                    onListenLive = onTogglePlay,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                ) {
+                    Spacer(Modifier.height(2.dp))
+                    StationHeroStrip(station = state.station)
+
+                    if (hasError) {
+                        Spacer(Modifier.height(10.dp))
+                        FeedErrorBanner(
+                            title = when {
+                                state.player.errorMessage != null -> "Audio stream interrupted"
+                                !state.feedError.isNullOrBlank() -> state.feedError
+                                else -> "Subtitle feed unavailable"
+                            },
+                            subtitle = when {
+                                state.player.errorMessage != null -> state.player.errorMessage
+                                else -> "Live radio continues; tap Retry to reconnect subtitles."
+                            },
+                            onRetry = onRetryFeed,
+                        )
+                    } else if (!showEmptyCenter && state.isWakingServer && !isQuotaExhausted) {
+                        Spacer(Modifier.height(10.dp))
+                        WakingStatusStrip(
+                            text = state.feedStatus.ifBlank { "Waking subtitle server..." },
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    if (showEmptyCenter) {
+                        ListeningStateCard(
+                            state = state,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(bottom = transportReserveDp),
+                        )
+                    } else {
+                        SubtitleEditorialStream(
+                            cards = displayedCards,
+                            activeCardKey = displayedActiveCardKey,
+                            syncedUtcMs = displayedSyncedUtcMs,
+                            englishMode = state.englishMode,
+                            wordHighlightingEnabled = state.wordHighlightingEnabled,
+                            animateWaveforms = state.animateWaveforms,
+                            gestureHintsEnabled = gestureHintsEnabled,
+                            player = state.player,
+                            isQuotaExhausted = isQuotaExhausted && !showingPreRollAdSubtitles,
+                            inspectedWord = state.inspectedWord,
+                            inspectedCardKey = state.inspectedCardKey,
+                            listState = listState,
+                            topContentPaddingDp = streamTopPaddingDp,
+                            transportReserveDp = transportReserveDp,
+                            visibleStreamHeightPx = visibleStreamHeightPx,
+                            onContainerHeightChanged = { streamContainerHeightPx = it },
+                            onCardTap = { card ->
+                                followLatestAfterJump = false
+                                onCardTap(card)
+                            },
+                            onCardDoubleTap = { card ->
+                                followLatestAfterJump = false
+                                onCardDoubleTap(card)
+                            },
+                            onWordClick = onWordClick,
+                            onPhraseNoteClick = onPhraseNoteClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                        )
+                    }
+                }
+
+                FloatingTransportDock(
+                    state = state,
+                    showGoLive = showGoLive,
+                    onTogglePlay = {
+                        followLatestAfterJump = false
+                        onTogglePlay()
+                    },
+                    onStop = {
+                        followLatestAfterJump = false
+                        onStop()
+                    },
+                    onBack10 = {
+                        followLatestAfterJump = false
+                        onBack10()
+                    },
+                    onScrubBehindSec = { sec ->
+                        followLatestAfterJump = sec <= 1
+                        onScrubBehindSec(sec)
+                        if (sec <= 1) jumpToLiveScrollTick++
+                    },
+                    onJumpLive = {
+                        onJumpLive()
+                        jumpToLiveScrollTick++
+                    },
+                    onCycleSpeed = onCycleSpeed,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                )
+            }
+        }
+    }
+
+    // Slide-up Word Inspector bottom sheet (always visible above transport dock)
+    state.inspectedWord?.let { inspected ->
+        WordInspectorBottomSheet(
+            word = inspected,
+            onDismiss = onDismissInspector,
+        )
+    }
+
+    if (showSettings) {
+        SettingsSheet(
+            abairQuota = state.abairQuota,
+            abairQuotaLoading = state.abairQuotaLoading,
+            abairQuotaError = state.abairQuotaError,
+            englishMode = state.englishMode,
+            onSelectEnglishMode = onSelectEnglishMode,
+            themeMode = state.themeMode,
+            onSelectThemeMode = onSelectThemeMode,
+            appBuild = state.appBuild,
+            serverBuild = state.serverBuild,
+            publisherBuild = state.publisherBuild,
+            hasContactedServer = state.hasContactedServer,
+            wordHighlightingEnabled = state.wordHighlightingEnabled,
+            onToggleWordHighlighting = onToggleWordHighlighting,
+            animateWaveforms = state.animateWaveforms,
+            onToggleAnimateWaveforms = onToggleAnimateWaveforms,
+            coachHintsEnabled = !state.coachHintsDismissed,
+            onToggleCoachHints = onToggleCoachHints,
+            onRefreshQuota = onRefreshQuota,
+            onDismiss = onDismissSettings,
+        )
+    }
+}
+
+@Composable
+private fun AcousticEmblem(
+    size: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val colors = CloisTheme.colors
+    if (colors.isDark) {
+        Image(
+            painter = painterResource(id = R.drawable.art_emblem_dark),
+            contentDescription = "Clois Feic Gaeilge acoustic emblem",
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+                .size(size)
+                .clip(CircleShape)
+                .border(1.dp, colors.outlineVariant.copy(alpha = 0.5f), CircleShape),
+        )
+    } else {
+        Image(
+            painter = painterResource(id = R.drawable.art_emblem_light),
+            contentDescription = "Clois Feic Gaeilge acoustic emblem",
+            contentScale = ContentScale.Fit,
+            modifier = modifier.size(size),
+        )
+    }
+}
+
+@DrawableRes
+@Composable
+private fun knotworkBannerRes(): Int =
+    if (CloisTheme.colors.isDark) R.drawable.art_knotwork_banner_dark else R.drawable.art_knotwork_banner_light
+
+@DrawableRes
+@Composable
+internal fun musicHarpRes(): Int =
+    if (CloisTheme.colors.isDark) R.drawable.art_music_harp_dark else R.drawable.art_music_harp_light
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LongHoldTooltip(
+    text: String,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val colors = CloisTheme.colors
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = {
+            PlainTooltip(
+                containerColor = colors.inverseSurface,
+                contentColor = colors.inverseOnSurface,
+                shape = RoundedCornerShape(10.dp),
+                shadowElevation = 6.dp,
+            ) {
+                Text(
+                    text = text,
+                    fontFamily = CloisFonts.RedHatDisplay,
+                    fontSize = 12.sp,
+                    color = colors.inverseOnSurface,
+                )
+            }
+        },
+        state = rememberTooltipState(),
+        modifier = modifier,
+        content = content,
+    )
+}
+
+@Composable
+private fun BrandHeader(
+    isLowQuota: Boolean,
+    hasError: Boolean,
+    onOpenSettings: () -> Unit,
+) {
+    val colors = CloisTheme.colors
+    Surface(
+        color = colors.surface,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .displayCutoutPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            AcousticEmblem(size = 40.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Clois\u00A0Gaeilge, Feic\u00A0Gaeilge",
+                    fontFamily = CloisFonts.Newsreader,
+                    fontSize = 19.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 23.sp,
+                    letterSpacing = (-0.2).sp,
+                    color = colors.onSurface,
+                )
+                Text(
+                    text = "Hear Irish, See Irish",
+                    fontFamily = CloisFonts.RedHatDisplay,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 16.sp,
+                    letterSpacing = 0.15.sp,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            LongHoldTooltip(
+                text = when {
+                    hasError -> "Settings · Feed issue"
+                    isLowQuota -> "Settings · Daily subtitle quota low"
+                    else -> "Settings, theme & daily quota"
+                },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Surface(
+                        color = colors.surfaceContainerLow,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, colors.outlineVariant),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenSettings),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = CloisIcons.Tune,
+                                contentDescription = if (isLowQuota) "Settings (low or exhausted token quota)" else "Open settings",
+                                tint = colors.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    if (hasError || isLowQuota) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = (-6).dp, y = 6.dp)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (hasError) colors.error else colors.secondary),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StationHeroStrip(
+    station: String,
+) {
+    val colors = CloisTheme.colors
+
+    Surface(
+        color = colors.elevatedCard,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        shadowElevation = if (colors.isDark) 0.dp else 1.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clipToBounds(),
+        ) {
+            Image(
+                painter = painterResource(id = knotworkBannerRes()),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .matchParentSize()
+                    .scale(1.06f)
+                    .alpha(if (colors.isDark) 0.52f else 0.36f),
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            colorStops = arrayOf(
+                                0.0f to colors.elevatedCard,
+                                0.52f to colors.elevatedCard.copy(alpha = if (colors.isDark) 0.84f else 0.88f),
+                                1.0f to colors.elevatedCard.copy(alpha = if (colors.isDark) 0.52f else 0.60f),
+                            ),
+                        ),
+                    ),
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StationNameWithDisclaimerInfo(
+                    station = station,
+                    textStyle = TextStyle(
+                        fontFamily = CloisFonts.RedHatDisplay,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 20.sp,
+                        color = colors.onSurface,
+                    ),
+                    iconSize = 16.dp,
+                    iconTint = colors.onSurfaceVariant.copy(alpha = 0.8f),
+                    iconSpacing = 6.dp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StationNameWithDisclaimerInfo(
+    station: String,
+    textStyle: TextStyle,
+    iconSize: Dp,
+    iconTint: Color,
+    iconSpacing: Dp,
+    centered: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val colors = CloisTheme.colors
+    var showPopover by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { showPopover = !showPopover }
+            .padding(vertical = 2.dp),
+        horizontalArrangement = if (centered) {
+            Arrangement.spacedBy(iconSpacing, Alignment.CenterHorizontally)
+        } else {
+            Arrangement.spacedBy(iconSpacing)
+        },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = station,
+            style = textStyle,
+            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = CloisIcons.InfoOutlined,
+                contentDescription = "Station disclaimer",
+                tint = if (showPopover) colors.primary else iconTint,
+                modifier = Modifier.size(iconSize),
+            )
+            StationDisclaimerPopup(
+                show = showPopover,
+                onDismiss = { showPopover = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun StationDisclaimerPopup(
+    show: Boolean,
+    onDismiss: () -> Unit,
+) {
+    if (!show) return
+    val colors = CloisTheme.colors
+    val density = LocalDensity.current
+    var arrowCenterInPopupPx by remember { mutableFloatStateOf(-1f) }
+    var showAboveAnchor by remember { mutableStateOf(false) }
+
+    val marginPx = with(density) { 16.dp.roundToPx() }
+    val verticalGapPx = with(density) { 6.dp.roundToPx() }
+    val positionProvider = remember(marginPx, verticalGapPx) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+            ): IntOffset {
+                val maxX = (windowSize.width - popupContentSize.width - marginPx)
+                    .coerceAtLeast(marginPx)
+                val desiredX = anchorBounds.center.x - popupContentSize.width / 2
+                val clampedX = desiredX.coerceIn(marginPx, maxX)
+                val belowY = anchorBounds.bottom + verticalGapPx
+                val fitsBelow = belowY + popupContentSize.height + marginPx <= windowSize.height
+                val finalY = if (fitsBelow) {
+                    showAboveAnchor = false
+                    belowY
+                } else {
+                    showAboveAnchor = true
+                    (anchorBounds.top - popupContentSize.height - verticalGapPx)
+                        .coerceAtLeast(marginPx)
+                }
+                arrowCenterInPopupPx = (anchorBounds.center.x - clampedX).toFloat()
+                return IntOffset(clampedX, finalY)
+            }
+        }
+    }
+
+    Popup(
+        popupPositionProvider = positionProvider,
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .width(280.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+        ) {
+            if (!showAboveAnchor) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .offset(y = 1.dp),
+                ) {
+                    val rawCx = if (arrowCenterInPopupPx >= 0f) arrowCenterInPopupPx else size.width / 2f
+                    val cx = rawCx.coerceIn(14.dp.toPx(), size.width - 14.dp.toPx())
+                    val halfW = 6.dp.toPx()
+                    val triangle = Path().apply {
+                        moveTo(cx - halfW, size.height)
+                        lineTo(cx, 0.5.dp.toPx())
+                        lineTo(cx + halfW, size.height)
+                        close()
+                    }
+                    drawPath(path = triangle, color = colors.inverseSurface)
+                }
+            }
+            Surface(
+                color = colors.inverseSurface,
+                shape = RoundedCornerShape(12.dp),
+                shadowElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "Clois Gaeilge, Feic Gaeilge is not affiliated with or endorsed by RTÉ or Raidió na Gaeltachta. Audio streams directly from RTÉ’s public broadcast.",
+                        fontFamily = CloisFonts.RedHatDisplay,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = colors.inverseOnSurface.copy(alpha = 0.9f),
+                    )
+                    Text(
+                        text = "Live Irish transcription is powered by Abair.ie, hosted by Trinity College Dublin. As subtitles are generated automatically from live radio, occasional inaccuracies may occur.",
+                        fontFamily = CloisFonts.RedHatDisplay,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = colors.inverseOnSurface.copy(alpha = 0.9f),
+                    )
+                }
+            }
+            if (showAboveAnchor) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .offset(y = (-1).dp),
+                ) {
+                    val rawCx = if (arrowCenterInPopupPx >= 0f) arrowCenterInPopupPx else size.width / 2f
+                    val cx = rawCx.coerceIn(14.dp.toPx(), size.width - 14.dp.toPx())
+                    val halfW = 6.dp.toPx()
+                    val triangle = Path().apply {
+                        moveTo(cx - halfW, 0f)
+                        lineTo(cx, size.height - 0.5.dp.toPx())
+                        lineTo(cx + halfW, 0f)
+                        close()
+                    }
+                    drawPath(path = triangle, color = colors.inverseSurface)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeedErrorBanner(
+    title: String,
+    subtitle: String,
+    onRetry: () -> Unit,
+) {
+    val colors = CloisTheme.colors
+    Surface(
+        color = colors.errorContainer,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, colors.error.copy(alpha = 0.32f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = CloisIcons.CloudOff,
+                contentDescription = null,
+                tint = colors.error,
+                modifier = Modifier.size(20.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    fontFamily = CloisFonts.RedHatDisplay,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onErrorContainer,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle.isNotBlank() && subtitle != title) {
+                    Text(
+                        text = subtitle,
+                        fontFamily = CloisFonts.RedHatDisplay,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = colors.onErrorContainer.copy(alpha = 0.9f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Surface(
+                color = colors.error,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onRetry),
+            ) {
+                Text(
+                    text = "Retry",
+                    fontFamily = CloisFonts.RedHatDisplay,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onError,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WakingStatusStrip(text: String) {
+    val colors = CloisTheme.colors
+    Surface(
+        color = colors.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 1.8.dp,
+                color = colors.primary,
+            )
+            Text(
+                text = text,
+                fontFamily = CloisFonts.RedHatDisplay,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun IdleHeroStage(
+    attribution: String,
+    errorMessage: String?,
+    onListenLive: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = CloisTheme.colors
+    var showAsrTooltip by remember { mutableStateOf(false) }
+    var showStationDisclaimer by remember { mutableStateOf(false) }
+    BackHandler(enabled = showAsrTooltip) {
+        showAsrTooltip = false
+    }
+    var stageWidthPx by remember { mutableIntStateOf(0) }
+    var stageLeftInRootPx by remember { mutableFloatStateOf(0f) }
+    var footerHeightPx by remember { mutableIntStateOf(0) }
+    var asrCenterXInRootPx by remember { mutableFloatStateOf(-1f) }
+    val density = LocalDensity.current
+    val resolvedAttribution = remember(attribution) {
+        attribution
+            .ifBlank { "Irish ASR powered by ABAIR · Trinity College Dublin" }
+            .replace("(abair.ie, Trinity College Dublin)", "· Trinity College Dublin")
+            .trim()
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                stageWidthPx = coords.size.width
+                stageLeftInRootPx = coords.positionInRoot().x
+            },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Surface(
+                    color = colors.elevatedCard,
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    shadowElevation = if (colors.isDark) 0.dp else 2.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        // Atmospheric Acoustic Celtic Artwork Header
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(188.dp)
+                                .clipToBounds()
+                                .background(colors.surfaceContainerLow),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                painter = painterResource(id = knotworkBannerRes()),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .scale(1.06f)
+                                    .alpha(if (colors.isDark) 0.82f else 0.68f),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(Color.Transparent, colors.elevatedCard),
+                                        ),
+                                    ),
+                            )
+                            Surface(
+                                color = if (colors.isDark) {
+                                    colors.surface.copy(alpha = 0.92f)
+                                } else {
+                                    colors.surfaceContainerLowest.copy(alpha = 0.94f)
+                                },
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, colors.outlineVariant),
+                                shadowElevation = if (colors.isDark) 0.dp else 4.dp,
+                                modifier = Modifier.size(96.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (colors.isDark) {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.art_emblem_dark),
+                                            contentDescription = "Acoustic Celtic emblem",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(82.dp)
+                                                .clip(CircleShape),
+                                        )
+                                    } else {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.art_emblem_light),
+                                            contentDescription = "Acoustic Celtic emblem",
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.size(62.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Warm Bilingual Welcome & Single Primary Listen Live CTA
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 26.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            val welcomeHeading = remember {
+                                buildAnnotatedString {
+                                    append("Fáilte go Raidió na Gaeltachta\u00A0")
+                                    appendInlineContent("stationInfo", "[info]")
+                                }
+                            }
+                            val welcomeInlineContent = remember(colors, showStationDisclaimer) {
+                                mapOf(
+                                    "stationInfo" to InlineTextContent(
+                                        Placeholder(
+                                            width = 20.sp,
+                                            height = 20.sp,
+                                            placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
+                                        ),
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.fillMaxSize(),
+                                        ) {
+                                            Icon(
+                                                imageVector = CloisIcons.InfoOutlined,
+                                                contentDescription = "Station disclaimer",
+                                                tint = if (showStationDisclaimer) {
+                                                    colors.primary
+                                                } else {
+                                                    colors.onSurfaceVariant.copy(alpha = 0.72f)
+                                                },
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                            StationDisclaimerPopup(
+                                                show = showStationDisclaimer,
+                                                onDismiss = { showStationDisclaimer = false },
+                                            )
+                                        }
+                                    },
+                                )
+                            }
+                            Text(
+                                text = welcomeHeading,
+                                inlineContent = welcomeInlineContent,
+                                fontFamily = CloisFonts.Newsreader,
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.Medium,
+                                lineHeight = 33.sp,
+                                letterSpacing = (-0.2).sp,
+                                color = colors.onSurface,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) { showStationDisclaimer = !showStationDisclaimer },
+                            )
+                            Text(
+                                text = "Tune in to live Irish radio with real-time Irish subtitles, English translations, and instant word help.",
+                                fontFamily = CloisFonts.RedHatDisplay,
+                                fontSize = 14.5.sp,
+                                lineHeight = 21.5.sp,
+                                color = colors.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+
+                            LongHoldTooltip(text = "Stream RTÉ Raidió na Gaeltachta live") {
+                                Button(
+                                    onClick = onListenLive,
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colors.primary,
+                                        contentColor = colors.onPrimary,
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 30.dp, vertical = 14.dp),
+                                    elevation = ButtonDefaults.buttonElevation(
+                                        defaultElevation = if (colors.isDark) 0.dp else 2.dp,
+                                    ),
+                                    modifier = Modifier.heightIn(min = 52.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = CloisIcons.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Listen Live",
+                                        fontFamily = CloisFonts.RedHatDisplay,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+
+                            if (!errorMessage.isNullOrBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = errorMessage,
+                                    fontFamily = CloisFonts.RedHatDisplay,
+                                    fontSize = 12.sp,
+                                    color = colors.error,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            AttributionWithAsrTooltip(
+                attribution = resolvedAttribution,
+                isTooltipOpen = showAsrTooltip,
+                onToggleTooltip = { showAsrTooltip = !showAsrTooltip },
+                onAsrCenterLocatedInRoot = { xInRootPx ->
+                    asrCenterXInRootPx = xInRootPx
+                },
+                modifier = Modifier
+                    .onSizeChanged { footerHeightPx = it.height }
+                    .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+            )
+        }
+
+        if (showAsrTooltip) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { showAsrTooltip = false },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showAsrTooltip,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(bottom = with(density) { (footerHeightPx.toDp() + 2.dp).coerceAtLeast(38.dp) }),
+        ) {
+            val tooltipWidthPx = with(density) { 248.dp.roundToPx() }
+            val sideMarginPx = with(density) { 16.dp.roundToPx() }
+            val fallbackAnchorX = if (stageWidthPx > 0) stageWidthPx * 0.35f else tooltipWidthPx * 0.35f
+            val anchorX = if (asrCenterXInRootPx > 0f) {
+                asrCenterXInRootPx - stageLeftInRootPx
+            } else {
+                fallbackAnchorX
+            }
+            val maxX = (stageWidthPx - tooltipWidthPx - sideMarginPx).coerceAtLeast(sideMarginPx)
+            val popupX = (anchorX - tooltipWidthPx * 0.35f).toInt().coerceIn(sideMarginPx, maxX)
+            val arrowCenterPx = (anchorX - popupX)
+                .coerceIn(tooltipWidthPx * 0.12f, tooltipWidthPx * 0.88f)
+
+            Column(
+                modifier = Modifier
+                    .offset { IntOffset(x = popupX, y = 0) }
+                    .width(248.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { showAsrTooltip = false },
+            ) {
+                Surface(
+                    color = colors.inverseSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(
+                                SpanStyle(
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.inverseOnSurface,
+                                ),
+                            ) {
+                                append("Automatic Speech Recognition")
+                            }
+                            append(" — live Irish speech-to-text transcription.")
+                        },
+                        fontFamily = CloisFonts.RedHatDisplay,
+                        fontSize = 12.sp,
+                        lineHeight = 16.5.sp,
+                        color = colors.inverseOnSurface.copy(alpha = 0.88f),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    )
+                }
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .offset(y = (-1).dp),
+                ) {
+                    val cx = arrowCenterPx.coerceIn(12.dp.toPx(), size.width - 12.dp.toPx())
+                    val halfW = 6.dp.toPx()
+                    val tipY = size.height - 0.5.dp.toPx()
+                    val triangle = Path().apply {
+                        moveTo(cx - halfW, 0f)
+                        lineTo(cx, tipY)
+                        lineTo(cx + halfW, 0f)
+                        close()
+                    }
+                    drawPath(path = triangle, color = colors.inverseSurface)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttributionWithAsrTooltip(
+    attribution: String,
+    isTooltipOpen: Boolean,
+    onToggleTooltip: () -> Unit,
+    onAsrCenterLocatedInRoot: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = CloisTheme.colors
+    val asrIndex = remember(attribution) { attribution.indexOf("ASR") }
+    val mutedColor = colors.onSurfaceVariant.copy(alpha = 0.78f)
+
+    if (asrIndex < 0) {
+        Text(
+            text = attribution,
+            fontFamily = CloisFonts.RedHatDisplay,
+            fontSize = 11.sp,
+            color = mutedColor,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = modifier.fillMaxWidth(),
+        )
+        return
+    }
+
+    val prefix = attribution.substring(0, asrIndex)
+    val suffix = attribution.substring(asrIndex + 3)
+    val dottedColor = colors.outline.copy(alpha = 0.7f)
+
+    Row(
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onToggleTooltip,
+            )
+            .padding(vertical = 4.dp),
+    ) {
+        if (prefix.isNotEmpty()) {
+            Text(
+                text = prefix,
+                fontFamily = CloisFonts.RedHatDisplay,
+                fontSize = 11.sp,
+                color = mutedColor,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        Text(
+            text = "ASR",
+            fontFamily = CloisFonts.RedHatDisplay,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isTooltipOpen) colors.primary else colors.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .onGloballyPositioned { coords ->
+                    onAsrCenterLocatedInRoot(coords.positionInRoot().x + coords.size.width / 2f)
+                }
+                .padding(bottom = 1.dp)
+                .drawBehind {
+                    val strokeWidth = 1.dp.toPx()
+                    val y = size.height - 0.5.dp.toPx()
+                    drawLine(
+                        color = dottedColor,
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = strokeWidth,
+                        pathEffect = PathEffect.dashPathEffect(
+                            floatArrayOf(2.dp.toPx(), 2.5.dp.toPx()),
+                            0f,
+                        ),
+                    )
+                },
+        )
+        if (suffix.isNotEmpty()) {
+            Text(
+                text = suffix,
+                fontFamily = CloisFonts.RedHatDisplay,
+                fontSize = 11.sp,
+                color = mutedColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ListeningStateCard(
+    state: RadioUiState,
+    modifier: Modifier = Modifier,
+) {
+    val colors = CloisTheme.colors
+    val isSkippingPreRollAd = state.feedStatus.contains("pre-roll ad", ignoreCase = true)
+    val isActiveSession = state.player.isPlaying || state.player.isBuffering || state.player.playWhenReady
+    val (headlineGa, subtitleEn, progressPillText) = when {
+        state.player.errorMessage != null ->
+            Triple("Earráid sa sruth", state.player.errorMessage, null)
+        state.player.isAdPlaying && isActiveSession -> {
+            val en = when {
+                state.isCachingPreRollAd ->
+                    "Transcribing Irish ad for shared cache — subtitles appear shortly and load instantly next time."
+                state.abairQuota?.isExhausted == true ->
+                    "Ads on air — broadcast will return shortly."
+                state.isWakingServer ->
+                    "Ads on air — waking subtitle server from sleep (~10s)."
+                state.didWakeColdServer ->
+                    "Ads on air — server awake, subtitles ready when broadcast returns."
+                else ->
+                    "Ads on air — subtitles will appear once the broadcast returns."
+            }
+            val pill = when {
+                state.isCachingPreRollAd -> "Transcribing Irish ad..."
+                state.abairQuota?.isExhausted == true -> null
+                state.isWakingServer -> "Waking subtitle server..."
+                state.didWakeColdServer -> "Server awake · Waiting for broadcast"
+                else -> "Ads on air · awaiting broadcast"
+            }
+            Triple("Fógraí ar an aer...", en, pill)
+        }
+        state.isWakingServer && isActiveSession && state.abairQuota?.isExhausted != true -> {
+            val en = if (state.player.isPlaying) {
+                "Waking subtitle server from sleep (~10s) — audio plays live while it starts."
+            } else {
+                "Connecting to Raidió na Gaeltachta & waking subtitle server (~10s)..."
+            }
+            Triple("Ag dúiseacht an fhreastalaí...", en, "Waking subtitle server...")
+        }
+        state.player.isPlaying -> {
+            val isFeedDelayed = state.feedStatus.contains("spend cap", ignoreCase = true) ||
+                state.feedStatus.contains("rate limit", ignoreCase = true)
+            when {
+                state.abairQuota?.isExhausted == true -> Triple(
+                    "Sroicheadh teorainn laethúil na bhfotheideal",
+                    "Daily subtitle quota reached. Audio plays live from RTÉ — subtitles resume automatically after Midnight UTC.",
+                    null,
+                )
+                isFeedDelayed -> Triple(
+                    "Ag éisteacht le Raidió na Gaeltachta...",
+                    state.feedStatus,
+                    null,
+                )
+                isSkippingPreRollAd -> Triple(
+                    "Ag ullmhú na bhfotheideal...",
+                    "Server awake — skipping RTÉ pre-roll ad before live subtitles.",
+                    "Skipping pre-roll ad...",
+                )
+                state.didWakeColdServer -> Triple(
+                    "Ag ullmhú na bhfotheideal...",
+                    "Server awake — preparing first live subtitles...",
+                    "Server awake · Preparing subtitles...",
+                )
+                else -> Triple(
+                    "Ag ullmhú na bhfotheideal...",
+                    "Listening live — first subtitles will appear shortly.",
+                    "Preparing live subtitles...",
+                )
+            }
+        }
+        state.player.isBuffering -> {
+            if (state.abairQuota?.isExhausted == true) {
+                Triple(
+                    "Ag ceangal le Raidió na Gaeltachta...",
+                    "Connecting to live audio — daily subtitle quota reached (resets Midnight UTC).",
+                    null,
+                )
+            } else {
+                val pill = if (state.didWakeColdServer) "Server awake · Connecting..." else "Connecting to stream..."
+                Triple(
+                    "Ag ceangal le Raidió na Gaeltachta...",
+                    "Connecting to Raidió na Gaeltachta — subtitles will appear shortly.",
+                    pill,
+                )
+            }
+        }
+        else -> Triple("Ar sos", "Tap Play below to resume live Irish radio.", null)
+    }
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            color = colors.elevatedCard,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, colors.outlineVariant),
+            shadowElevation = if (colors.isDark) 0.dp else 2.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 30.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Surface(
+                    color = colors.surfaceContainerLow,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    modifier = Modifier.size(80.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (colors.isDark) {
+                            Image(
+                                painter = painterResource(id = R.drawable.art_emblem_dark),
+                                contentDescription = "Listening emblem",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(68.dp)
+                                    .clip(CircleShape),
+                            )
+                        } else {
+                            Image(
+                                painter = painterResource(id = R.drawable.art_emblem_light),
+                                contentDescription = "Listening emblem",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(50.dp),
+                            )
+                        }
+                    }
+                }
+
+                AnimatedWaveformBars(
+                    animate = state.animateWaveforms && isActiveSession && state.player.errorMessage == null,
+                    barCount = 5,
+                    maxHeight = 20.dp,
+                )
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = headlineGa,
+                        fontFamily = CloisFonts.Newsreader,
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.Medium,
+                        lineHeight = 30.sp,
+                        color = colors.onSurface,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = subtitleEn,
+                        fontFamily = CloisFonts.RedHatDisplay,
+                        fontSize = 14.5.sp,
+                        lineHeight = 21.sp,
+                        color = colors.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
+                if (
+                    state.abairQuota?.isExhausted == true &&
+                    state.player.isPlaying &&
+                    !state.player.isAdPlaying &&
+                    state.player.errorMessage == null
+                ) {
+                    Surface(
+                        color = colors.idiomChipBg,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, colors.idiomChipBorder),
+                    ) {
+                        Text(
+                            text = rememberUtcMidnightCountdown(),
+                            fontFamily = CloisFonts.RedditMono,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
+                } else if (progressPillText != null && state.feedError == null) {
+                    Surface(
+                        color = colors.surfaceContainerLow,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, colors.outlineVariant),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = CloisIcons.GraphicEq,
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = progressPillText,
+                                fontFamily = CloisFonts.RedHatDisplay,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal const val ROLLING_BUFFER_WINDOW_MS = 120_000L
+internal const val START_CUT_FADE_WINDOW_MS = 20_000L
+private val TIME_FMT_HMS: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.US)
+
+internal fun formatBroadcastTime(epochMs: Long): String {
+    if (epochMs <= 0L) return "--:--:--"
+    return Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).format(TIME_FMT_HMS)
+}
+
+internal fun formatAdOffsetTime(offsetMs: Long): String {
+    val totalSec = (offsetMs.coerceAtLeast(0L) / 1_000L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return String.format(Locale.US, "%d:%02d", mins, secs)
+}
+
+@Composable
+internal fun rememberUtcMidnightCountdown(): String {
+    var countdown by remember { mutableStateOf(formatTimeUntilUtcMidnight()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val nowMs = System.currentTimeMillis()
+            val msToNextMinute = 60_000L - (nowMs % 60_000L)
+            delay((msToNextMinute + 50L).coerceIn(1_000L, 60_050L))
+            countdown = formatTimeUntilUtcMidnight()
+        }
+    }
+    return countdown
+}
+
+internal fun formatTimeUntilUtcMidnight(now: Instant = Instant.now()): String {
+    val nextMidnight = now.atOffset(ZoneOffset.UTC)
+        .toLocalDate()
+        .plusDays(1)
+        .atStartOfDay()
+        .toInstant(ZoneOffset.UTC)
+    val remaining = Duration.between(now, nextMidnight)
+    val remainingSec = remaining.seconds + if (remaining.nano > 0) 1L else 0L
+    val totalMinutes = ((remainingSec + 59L) / 60L).coerceAtLeast(1L)
+    val hours = totalMinutes / 60L
+    val mins = totalMinutes % 60L
+    val countdown = if (hours > 0L) "${hours}h ${mins}m" else "${mins}m"
+    return "Resets in $countdown · 00:00 UTC"
+}
+
+internal suspend fun LazyListState.animateScrollToCenteredItem(
+    idx: Int,
+    visibleStreamHeightPx: Int,
+    topContentPaddingPx: Int,
+) {
+    if (idx < 0) return
+    if (layoutInfo.totalItemsCount <= idx) {
+        withTimeoutOrNull(1_500L) {
+            snapshotFlow { layoutInfo.totalItemsCount }.first { it > idx }
+        }
+    }
+    withFrameNanos { }
+    withFrameNanos { }
+    if (idx >= layoutInfo.totalItemsCount) return
+
+    val visibleItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == idx }
+    val estimatedItemHeightPx = visibleItem?.size
+        ?: layoutInfo.visibleItemsInfo
+            .takeIf { it.isNotEmpty() }
+            ?.let { items -> items.sumOf { it.size } / items.size }
+        ?: (visibleStreamHeightPx * 0.30f).toInt()
+
+    val scrollOffset = if (visibleStreamHeightPx > 0) {
+        val maxTopSoBottomFits = (visibleStreamHeightPx - estimatedItemHeightPx - topContentPaddingPx - 8)
+            .coerceAtLeast(0)
+        val centeredTop = (visibleStreamHeightPx * 0.44f - estimatedItemHeightPx * 0.5f - topContentPaddingPx)
+            .toInt()
+            .coerceAtLeast(0)
+        val desiredTopInViewport = minOf(centeredTop, maxTopSoBottomFits)
+        -desiredTopInViewport
+    } else {
+        0
+    }
+    animateScrollToItem(index = idx, scrollOffset = scrollOffset)
+}
+
+internal fun formatDurationSec(totalSec: Long): String {
+    val sec = totalSec.coerceAtLeast(0L)
+    return if (sec >= 60L) {
+        val m = sec / 60L
+        val s = sec % 60L
+        if (s == 0L) "${m}m" else "${m}m ${s}s"
+    } else {
+        "${sec}s"
+    }
+}
+
+internal fun formatPlaybackSpeed(speed: Float): String {
+    return if (abs(speed - 1.0f) < 0.01f) {
+        "1.0x"
+    } else {
+        String.format(Locale.US, "%.2fx", speed)
+    }
+}

@@ -872,7 +872,7 @@ export function parseHlsMediaPlaylist(playlistText, playlistUrl, sessionClock = 
 
 export async function resolveChildPlaylistUrl(masterUrl) {
   const res = await fetch(masterUrl, {
-    headers: { "User-Agent": "CloisGaeilgePublisher/1.0" },
+    headers: { "User-Agent": "CloisFeicGaeilgePublisher/1.0" },
     signal: fetchSignal(10000),
   });
   if (!res.ok) throw new Error(`Master playlist HTTP ${res.status}`);
@@ -1867,7 +1867,7 @@ async function runPublisher() {
     if (!childUrl) return false;
     lastPlaylistPollMs = Date.now();
     const plRes = await fetch(childUrl, {
-      headers: { "User-Agent": "CloisGaeilgePublisher/1.0" },
+      headers: { "User-Agent": "CloisFeicGaeilgePublisher/1.0" },
       signal: fetchSignal(10000),
     });
     if (!plRes.ok) {
@@ -1915,7 +1915,7 @@ async function runPublisher() {
       lastProcessedSeq = seg.seq;
 
       const segRes = await fetch(seg.url, {
-        headers: { "User-Agent": "CloisGaeilgePublisher/1.0" },
+        headers: { "User-Agent": "CloisFeicGaeilgePublisher/1.0" },
         signal: fetchSignal(12000),
       });
       if (!segRes.ok) {
