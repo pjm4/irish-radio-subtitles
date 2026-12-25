@@ -81,14 +81,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build Docker image and verify licenses, decoder binary, and /healthz boot
         run: |
-          docker build -t clois-gaeilge:ci .
-          docker run --rm --entrypoint sh clois-gaeilge:ci -c \
+          docker build -t clois-feic-gaeilge:ci .
+          docker run --rm --entrypoint sh clois-feic-gaeilge:ci -c \
             'test -s /app/LICENSE && test -s /app/NOTICE && test -s /app/LICENSES/OFL-1.1.txt && test -s /app/LICENSES/MPL-2.0.txt && clois-aac-dec --version'
           docker run -d --name clois-smoke \
             -e ABAIR_KEY=ci-smoke-dummy \
             -e GEMINI_API_KEY=ci-smoke-dummy \
             -p 127.0.0.1:3456:3456 \
-            clois-gaeilge:ci
+            clois-feic-gaeilge:ci
           trap 'docker rm -f clois-smoke >/dev/null 2>&1 || true' EXIT
           for i in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:3456/healthz | grep -q '"ok":true'; then
