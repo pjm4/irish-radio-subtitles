@@ -11,13 +11,32 @@ Licensed under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) for third
 
 ## Screenshots
 
-| Listen Live | Live Subtitles & Phrase Notes | Multi-Speaker Dialogue | Word Inspector |
-| :---: | :---: | :---: | :---: |
-| ![Clois Gaeilge welcome screen with Listen Live button for RTÉ Raidió na Gaeltachta](docs/screenshots/idle-light.png) | ![Clois Gaeilge live Irish and English subtitles with active word highlighting and phrase notes](docs/screenshots/live-light.png) | ![Clois Gaeilge multi-speaker dialogue turns with speaker rails and active word highlighting](docs/screenshots/dialogue-light.png) | ![Clois Gaeilge Word Inspector showing base headword, contextual meaning, and dictionary links](docs/screenshots/word-inspector-light.png) |
-
-| Learning Settings | Gaeltacht Night (Dark) | Music Pause (Ceol / Music) |
-| :---: | :---: | :---: |
-| ![Clois Gaeilge settings for Show, Blur, or Hide English subtitles, Light or Dark theme, and display toggles](docs/screenshots/settings-light.png) | ![Clois Gaeilge Gaeltacht Night dark mode listening live to RTÉ Raidió na Gaeltachta](docs/screenshots/listening-dark.png) | ![Clois Gaeilge dark mode Ceol / Music pause card with harp artwork and live soundwave](docs/screenshots/music-dark.png) |
+<table>
+  <tr>
+    <th align="center" width="25%">Listen Live</th>
+    <th align="center" width="25%">Live Subtitles &amp; Phrase Notes</th>
+    <th align="center" width="25%">Multi-Speaker Dialogue</th>
+    <th align="center" width="25%">Word Inspector</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/idle-light.png" width="195" alt="Clois Gaeilge welcome screen with Listen Live button for RTÉ Raidió na Gaeltachta" /></td>
+    <td align="center"><img src="docs/screenshots/live-light.png" width="195" alt="Clois Gaeilge live Irish and English subtitles with active word highlighting and phrase notes" /></td>
+    <td align="center"><img src="docs/screenshots/dialogue-light.png" width="195" alt="Clois Gaeilge multi-speaker dialogue turns with speaker rails and active word highlighting" /></td>
+    <td align="center"><img src="docs/screenshots/word-inspector-light.png" width="195" alt="Clois Gaeilge Word Inspector showing base headword, contextual meaning, and dictionary links" /></td>
+  </tr>
+  <tr>
+    <th align="center" width="25%">Learning Settings</th>
+    <th align="center" width="25%">Gaeltacht Night (Dark)</th>
+    <th align="center" width="25%">Music Pause (Ceol / Music)</th>
+    <th align="center" width="25%"></th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/settings-light.png" width="195" alt="Clois Gaeilge settings for Show, Blur, or Hide English subtitles, Light or Dark theme, and display toggles" /></td>
+    <td align="center"><img src="docs/screenshots/listening-dark.png" width="195" alt="Clois Gaeilge Gaeltacht Night dark mode listening live to RTÉ Raidió na Gaeltachta" /></td>
+    <td align="center"><img src="docs/screenshots/music-dark.png" width="195" alt="Clois Gaeilge dark mode Ceol / Music pause card with harp artwork and live soundwave" /></td>
+    <td align="center"></td>
+  </tr>
+</table>
 
 > **Non-Affiliation Notice:** Screenshots show the Android client displaying live subtitles from **RTÉ Raidió na Gaeltachta** powered by **ABAIR** speech recognition. *Clois Gaeilge, Feic Gaeilge* is an independent open-source project and is **not affiliated with, endorsed by, or sponsored by RTÉ / RTÉ Raidió na Gaeltachta (RnaG), ABAIR / Trinity College Dublin (TCD), Foras na Gaeilge (Teanglann.ie / Foclóir.ie), or Google**. Broadcast names and third-party trademarks shown in screenshots belong to their respective owners.
 
