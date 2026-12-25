@@ -7,7 +7,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 
 /**
- * Lightweight 24dp Material vector icons used by Clois Gaeilge so the APK does not need to bundle
+ * Lightweight 24dp Material vector icons used by Clois Feic Gaeilge so the APK does not need to bundle
  * the full `material-icons-extended` library.
  */
 internal object CloisIcons {

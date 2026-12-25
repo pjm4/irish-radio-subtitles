@@ -1,4 +1,4 @@
-# Example Caddy reverse proxy config for automatic HTTPS in front of the Clois Gaeilge API & subtitle server.
+# Example Caddy reverse proxy config for automatic HTTPS in front of the Clois Feic Gaeilge API & subtitle server.
 # Replace api.example.com with your domain and run: caddy run --config Caddyfile
 
 api.example.com {

@@ -1628,7 +1628,7 @@ async function runPublisher() {
   }
 
   console.log(
-    `Clois Gaeilge HLS Publisher starting | Build=${PUBLISHER_BUILD.id} | Source=${RNAG_HLS_URL} | Pair=${HLS_PAIR_SEGMENTS}x10s | Concurrency=${MAX_CONCURRENT_BATCHES} | ` +
+    `Clois Feic Gaeilge HLS Publisher starting | Build=${PUBLISHER_BUILD.id} | Source=${RNAG_HLS_URL} | Pair=${HLS_PAIR_SEGMENTS}x10s | Concurrency=${MAX_CONCURRENT_BATCHES} | ` +
     `Audio=raw-AAC | R2=${R2_ENABLED ? `${R2_BUCKET}/${R2_OBJECT_KEY}` : "local-only"} | ` +
     `Presence=${PRESENCE_URL || "disabled (always-on)"} | DryRun=${DRY_RUN} | Yamnet=${YAMNET_MODE} | ` +
     `GeminiCap=${GEMINI_DAILY_MAX_CALLS || "off"}req/${GEMINI_DAILY_MAX_TOKENS || "off"}tok`

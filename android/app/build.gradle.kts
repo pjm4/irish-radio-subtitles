@@ -87,7 +87,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.cloisgaeilge.radio"
+        applicationId = "eu.cloisfeicgaeilge"
         minSdk = 26
         targetSdk = 36
         versionCode = configuredVersionCode

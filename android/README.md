@@ -1,4 +1,4 @@
-# Clois Gaeilge — Android App
+# Clois Feic Gaeilge — Android App
 
 Native Kotlin + Jetpack Compose + Media3 ExoPlayer (`1.11.2`) client for **RTÉ Raidió na Gaeltachta** with frame-exact synchronized Irish and English subtitles.
 

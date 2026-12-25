@@ -3,7 +3,7 @@ CLOIS GAEILGE, FEIC GAEILGE — OPEN SOURCE LICENSES, ATTRIBUTIONS & PRIVACY
 
 1. APPLICATION LICENSE
 ----------------------
-Copyright 2026 Clois Gaeilge Contributors.
+Copyright 2026 Clois Feic Gaeilge Contributors.
 Licensed under the Apache License, Version 2.0 (the "License").
 https://www.apache.org/licenses/LICENSE-2.0
 Full license text is included in Section 6 below.
@@ -30,7 +30,7 @@ Full license text is included in Section 6 below.
 
 3. BROADCAST, SPEECH, TRANSLATION & DICTIONARY ATTRIBUTION
 ----------------------------------------------------------
-Clois Gaeilge is an independent open-source project and is not affiliated with,
+Clois Feic Gaeilge is an independent open-source project and is not affiliated with,
 endorsed by, or sponsored by RTÉ, ABAIR / Trinity College Dublin, Foras na
 Gaeilge, or Google.
 - Live audio streams belong to Raidió Teilifís Éireann (RTÉ) — RTÉ Raidió na

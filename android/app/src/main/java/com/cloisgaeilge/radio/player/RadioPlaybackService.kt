@@ -48,7 +48,7 @@ object RadioPlaybackBridge {
         private set
 
     @Volatile
-    var subtitleLine: String = "Live Irish Radio · Clois Gaeilge"
+    var subtitleLine: String = "Live Irish Radio · Clois Feic Gaeilge"
         private set
 
     @Volatile
@@ -406,9 +406,9 @@ class RadioPlaybackService : Service() {
     }
 
     companion object {
-        const val ACTION_SYNC = "com.cloisgaeilge.radio.action.SYNC_PLAYBACK"
-        const val ACTION_TOGGLE_PLAY_PAUSE = "com.cloisgaeilge.radio.action.TOGGLE_PLAY_PAUSE"
-        const val ACTION_STOP = "com.cloisgaeilge.radio.action.STOP_PLAYBACK"
+        const val ACTION_SYNC = "eu.cloisfeicgaeilge.action.SYNC_PLAYBACK"
+        const val ACTION_TOGGLE_PLAY_PAUSE = "eu.cloisfeicgaeilge.action.TOGGLE_PLAY_PAUSE"
+        const val ACTION_STOP = "eu.cloisfeicgaeilge.action.STOP_PLAYBACK"
         private const val CHANNEL_ID = "clois_radio_playback"
         private const val NOTIFICATION_ID = 1001
         private const val REQ_CONTENT = 1

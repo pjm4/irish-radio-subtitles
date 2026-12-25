@@ -1870,7 +1870,7 @@ if (IS_MAIN_MODULE) {
   process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 
   server.listen(PORT, HOST, () => {
-    console.log(`Clois Gaeilge API server running at http://localhost:${PORT} (build ${SERVER_BUILD.id})`);
+    console.log(`Clois Feic Gaeilge API server running at http://localhost:${PORT} (build ${SERVER_BUILD.id})`);
     console.log(
       `Env keys: ABAIR_KEY=${ABAIR_API_KEY ? "set" : "MISSING"}, GEMINI_API_KEY=${GEMINI_API_KEY ? "set" : "MISSING"} | ` +
       `Mode=${IS_PROD ? "production" : "dev"} | ` +

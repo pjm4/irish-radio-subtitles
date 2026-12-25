@@ -29,7 +29,7 @@ Clois Gaeilge, Feic Gaeilge ("the App") is an open-source Irish radio subtitle c
 
 - Ephemeral presence IDs expire automatically from server memory within 10 minutes of disconnect.
 - Server-side broadcast/word caches contain no personal data and are bounded in size.
-- Local Android app preferences can be cleared at any time via **Android Settings > Apps > Clois Gaeilge > Storage > Clear Data**, or by uninstalling the App.
+- Local Android app preferences can be cleared at any time via **Android Settings > Apps > Clois Feic Gaeilge > Storage > Clear Data**, or by uninstalling the App.
 
 ## 4. Children's Privacy
 

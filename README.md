@@ -19,10 +19,10 @@ Licensed under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) for third
     <th align="center" width="25%">Word Inspector</th>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/idle-light.png" width="195" alt="Clois Gaeilge welcome screen with Listen Live button for RTÉ Raidió na Gaeltachta" /></td>
-    <td align="center"><img src="docs/screenshots/live-light.png" width="195" alt="Clois Gaeilge live Irish and English subtitles with active word highlighting and phrase notes" /></td>
-    <td align="center"><img src="docs/screenshots/dialogue-light.png" width="195" alt="Clois Gaeilge multi-speaker dialogue turns with speaker rails and active word highlighting" /></td>
-    <td align="center"><img src="docs/screenshots/word-inspector-light.png" width="195" alt="Clois Gaeilge Word Inspector showing base headword, contextual meaning, and dictionary links" /></td>
+    <td align="center"><img src="docs/screenshots/idle-light.png" width="195" alt="Clois Feic Gaeilge welcome screen with Listen Live button for RTÉ Raidió na Gaeltachta" /></td>
+    <td align="center"><img src="docs/screenshots/live-light.png" width="195" alt="Clois Feic Gaeilge live Irish and English subtitles with active word highlighting and phrase notes" /></td>
+    <td align="center"><img src="docs/screenshots/dialogue-light.png" width="195" alt="Clois Feic Gaeilge multi-speaker dialogue turns with speaker rails and active word highlighting" /></td>
+    <td align="center"><img src="docs/screenshots/word-inspector-light.png" width="195" alt="Clois Feic Gaeilge Word Inspector showing base headword, contextual meaning, and dictionary links" /></td>
   </tr>
   <tr>
     <th align="center" width="25%">Learning Settings</th>
@@ -31,10 +31,10 @@ Licensed under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) for third
     <th align="center" width="25%">Live Subtitles (Dark)</th>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/settings-light.png" width="195" alt="Clois Gaeilge settings for Show, Blur, or Hide English subtitles, Light or Dark theme, and display toggles" /></td>
-    <td align="center"><img src="docs/screenshots/listening-dark.png" width="195" alt="Clois Gaeilge Gaeltacht Night dark mode listening live to RTÉ Raidió na Gaeltachta" /></td>
-    <td align="center"><img src="docs/screenshots/music-dark.png" width="195" alt="Clois Gaeilge dark mode Ceol / Music pause card with harp artwork and live soundwave" /></td>
-    <td align="center"><img src="docs/screenshots/live-dark.png" width="195" alt="Clois Gaeilge dark mode live multi-speaker Irish and English subtitles with active word highlighting" /></td>
+    <td align="center"><img src="docs/screenshots/settings-light.png" width="195" alt="Clois Feic Gaeilge settings for Show, Blur, or Hide English subtitles, Light or Dark theme, and display toggles" /></td>
+    <td align="center"><img src="docs/screenshots/listening-dark.png" width="195" alt="Clois Feic Gaeilge Gaeltacht Night dark mode listening live to RTÉ Raidió na Gaeltachta" /></td>
+    <td align="center"><img src="docs/screenshots/music-dark.png" width="195" alt="Clois Feic Gaeilge dark mode Ceol / Music pause card with harp artwork and live soundwave" /></td>
+    <td align="center"><img src="docs/screenshots/live-dark.png" width="195" alt="Clois Feic Gaeilge dark mode live multi-speaker Irish and English subtitles with active word highlighting" /></td>
   </tr>
 </table>
 
@@ -254,4 +254,4 @@ Clois Gaeilge, Feic Gaeilge is an independent open-source project and is **not a
 
 ## License
 
-Copyright 2026 Clois Gaeilge Contributors. Licensed under the [Apache License, Version 2.0](LICENSE) (code and original assets only; see [NOTICE](NOTICE)).
+Copyright 2026 Clois Feic Gaeilge Contributors. Licensed under the [Apache License, Version 2.0](LICENSE) (code and original assets only; see [NOTICE](NOTICE)).

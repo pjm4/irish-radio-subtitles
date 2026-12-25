@@ -1,4 +1,4 @@
-# Fly.io configuration for Clois Gaeilge (server.mjs + publisher/hls-publisher.mjs)
+# Fly.io configuration for Clois Feic Gaeilge (server.mjs + publisher/hls-publisher.mjs)
 # Replace `app` with your own globally unique Fly.io app name before deploying.
 # Always deploy single-instance (--ha=false) so only one HLS publisher transcribes live audio.
 
