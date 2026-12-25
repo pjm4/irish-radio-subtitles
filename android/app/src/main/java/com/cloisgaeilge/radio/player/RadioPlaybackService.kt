@@ -274,6 +274,17 @@ class RadioPlaybackService : Service() {
 
     private fun stopForegroundAndSelf() {
         isStopping = true
+        runCatching {
+            mediaSession?.setPlaybackState(
+                PlaybackState.Builder()
+                    .setState(
+                        PlaybackState.STATE_STOPPED,
+                        PlaybackState.PLAYBACK_POSITION_UNKNOWN,
+                        0f,
+                    )
+                    .build()
+            )
+        }
         if (isForegroundStarted) {
             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             isForegroundStarted = false
@@ -367,7 +378,7 @@ class RadioPlaybackService : Service() {
         ).build()
 
         val stopAction = Notification.Action.Builder(
-            Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
+            Icon.createWithResource(this, R.drawable.ic_media_stop),
             getString(R.string.notif_action_stop),
             stopPending,
         ).build()
