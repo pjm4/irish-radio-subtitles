@@ -32,6 +32,7 @@ jobs:
           node --check publisher/yamnet/download-model.mjs
           node --check publisher/yamnet/shadow-bench.mjs
           node --check cloudflare-worker/presence-worker.js
+          node --check cloudflare-worker/site-worker.js
           node --check tests/security.test.mjs
           node --check tests/unit.test.mjs
       - name: ESLint (no-undef) across Node and Worker JS
@@ -47,6 +48,7 @@ jobs:
             publisher/yamnet/download-model.mjs \
             publisher/yamnet/shadow-bench.mjs \
             cloudflare-worker/presence-worker.js \
+            cloudflare-worker/site-worker.js \
             tests/security.test.mjs \
             tests/unit.test.mjs
       - name: ShellCheck container entrypoint
