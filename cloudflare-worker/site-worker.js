@@ -472,7 +472,7 @@ const PRIVACY_HTML = renderPage({
         <span><strong>Android Package:</strong> <code>eu.cloisfeicgaeilge</code></span>
       </div>
       <p>
-        Clois Gaeilge, Feic Gaeilge ("the App") is an open-source Irish radio subtitle Android app
+        <strong>Clois Gaeilge, Feic Gaeilge</strong> ("the App") is an open-source Irish radio subtitle Android app
         (<a href="https://github.com/pjm4/irish-radio-subtitles" rel="noopener noreferrer">github.com/pjm4/irish-radio-subtitles</a>).
         We do not require user accounts, do not sell personal data, do not display third-party ads, and do not run
         behavioural analytics.
