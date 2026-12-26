@@ -10,6 +10,8 @@ Full license text is included in Section 6 below.
 
 2. PRIVACY SUMMARY
 ------------------
+- Full privacy policy: https://cloisfeicgaeilge.eu/privacy
+- Privacy contact: cloisfeicgaeilge@gmail.com
 - Audio streaming (volatile RAM only): Live audio streams directly from RTÉ
   Raidió na Gaeltachta to volatile RAM on your device (~3 MB rolling buffer)
   and is cleared when playback stops. Audio is never saved to disk and zero
@@ -30,9 +32,9 @@ Full license text is included in Section 6 below.
 
 3. BROADCAST, SPEECH, TRANSLATION & DICTIONARY ATTRIBUTION
 ----------------------------------------------------------
-Clois Feic Gaeilge is an independent open-source project and is not affiliated with,
-endorsed by, or sponsored by RTÉ, ABAIR / Trinity College Dublin, Foras na
-Gaeilge, or Google.
+Clois Gaeilge, Feic Gaeilge is an independent open-source project and is not
+affiliated with, endorsed by, or sponsored by RTÉ, ABAIR / Trinity College
+Dublin, Foras na Gaeilge, or Google.
 - Live audio streams belong to Raidió Teilifís Éireann (RTÉ) — RTÉ Raidió na
   Gaeltachta.
 - Live Irish automatic speech recognition is powered by ABAIR (abair.ie),

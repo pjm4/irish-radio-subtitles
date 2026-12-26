@@ -179,6 +179,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
+private const val PRIVACY_POLICY_URL = "https://cloisfeicgaeilge.eu/privacy"
+
 @Composable
 internal fun SyncModalSystemBars(isDark: Boolean) {
     val view = LocalView.current
@@ -318,6 +320,30 @@ internal fun SettingsSheetContent(
                         fontSize = 11.sp,
                         lineHeight = 16.sp,
                         color = colors.onSurfaceVariant,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_POLICY_URL))
+                            )
+                        }.onFailure {
+                            Toast.makeText(
+                                context,
+                                "No browser app found to open privacy policy",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                ) {
+                    Text(
+                        text = "Privacy Policy",
+                        fontFamily = CloisFonts.RedHatDisplay,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.primary,
                     )
                 }
             },

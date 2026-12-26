@@ -554,7 +554,7 @@ private fun AcousticEmblem(
     if (colors.isDark) {
         Image(
             painter = painterResource(id = R.drawable.art_emblem_dark),
-            contentDescription = "Clois Feic Gaeilge acoustic emblem",
+            contentDescription = "Clois Gaeilge, Feic Gaeilge acoustic emblem",
             contentScale = ContentScale.Crop,
             modifier = modifier
                 .size(size)
@@ -564,7 +564,7 @@ private fun AcousticEmblem(
     } else {
         Image(
             painter = painterResource(id = R.drawable.art_emblem_light),
-            contentDescription = "Clois Feic Gaeilge acoustic emblem",
+            contentDescription = "Clois Gaeilge, Feic Gaeilge acoustic emblem",
             contentScale = ContentScale.Fit,
             modifier = modifier.size(size),
         )

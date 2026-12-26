@@ -49,7 +49,7 @@ object RadioPlaybackBridge {
         private set
 
     @Volatile
-    var subtitleLine: String = "Live Irish Radio · Clois Feic Gaeilge"
+    var subtitleLine: String = "Live Irish Radio · Clois Gaeilge, Feic Gaeilge"
         private set
 
     @Volatile
