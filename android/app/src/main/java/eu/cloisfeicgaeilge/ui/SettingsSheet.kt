@@ -323,30 +323,6 @@ internal fun SettingsSheetContent(
                     )
                 }
             },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_POLICY_URL))
-                            )
-                        }.onFailure {
-                            Toast.makeText(
-                                context,
-                                "No browser app found to open privacy policy",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    },
-                ) {
-                    Text(
-                        text = "Privacy Policy",
-                        fontFamily = CloisFonts.RedHatDisplay,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.primary,
-                    )
-                }
-            },
             confirmButton = {
                 TextButton(onClick = { showLicensesDialog = false }) {
                     Text(
@@ -628,7 +604,7 @@ internal fun SettingsSheetContent(
             }
         }
 
-        // 4. Open Source Licenses & Privacy Card
+        // 4. Open Source Licenses & Privacy Policy Card
         val appVersionShort = remember { BuildConfig.VERSION_NAME.substringBefore('+') }
         val serverBuildLabel = when {
             !serverBuild.isNullOrBlank() -> serverBuild
@@ -647,43 +623,98 @@ internal fun SettingsSheetContent(
             border = BorderStroke(1.dp, colors.outlineVariant),
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .clickable { showLicensesDialog = true },
+                .clip(RoundedCornerShape(20.dp)),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 52.dp)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                        .fillMaxWidth()
+                        .clickable { showLicensesDialog = true }
+                        .defaultMinSize(minHeight = 52.dp)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "About, Licenses & Privacy",
-                        fontFamily = CloisFonts.RedHatDisplay,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurface,
-                    )
-                    Text(
-                        text = "v$appVersionShort · Apache 2.0, OFL fonts & privacy policy",
-                        fontFamily = CloisFonts.RedHatDisplay,
-                        fontSize = 12.sp,
-                        color = colors.onSurfaceVariant,
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Open Source Licenses",
+                            fontFamily = CloisFonts.RedHatDisplay,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = "v$appVersionShort · Apache 2.0 & OFL fonts",
+                            fontFamily = CloisFonts.RedHatDisplay,
+                            fontSize = 12.sp,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = CloisIcons.InfoOutlined,
+                        contentDescription = "Open source licenses",
+                        tint = colors.primary,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
-                Icon(
-                    imageVector = CloisIcons.InfoOutlined,
-                    contentDescription = "Open licenses and privacy notice",
-                    tint = colors.primary,
-                    modifier = Modifier.size(20.dp),
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = colors.outlineVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(horizontal = 14.dp),
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_POLICY_URL))
+                                )
+                            }.onFailure {
+                                Toast.makeText(
+                                    context,
+                                    "No browser app found to open privacy policy",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                        .defaultMinSize(minHeight = 52.dp)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Privacy Policy",
+                            fontFamily = CloisFonts.RedHatDisplay,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = "cloisfeicgaeilge.eu/privacy",
+                            fontFamily = CloisFonts.RedHatDisplay,
+                            fontSize = 12.sp,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = CloisIcons.OpenInNew,
+                        contentDescription = "Open privacy policy in browser",
+                        tint = colors.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
 
