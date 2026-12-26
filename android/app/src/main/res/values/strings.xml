@@ -14,5 +14,5 @@
     <string name="action_listen_live">Listen Live</string>
     <string name="action_close">Close</string>
     <string name="settings_title">Settings</string>
-    <string name="licenses_title">Licenses &amp; Privacy</string>
+    <string name="licenses_title">Licenses</string>
 </resources>

@@ -300,7 +300,7 @@ internal fun SettingsSheetContent(
             containerColor = colors.elevatedCard,
             title = {
                 Text(
-                    text = "Licenses & Privacy",
+                    text = "Licenses",
                     fontFamily = CloisFonts.Newsreader,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -672,7 +672,7 @@ internal fun SettingsSheetContent(
                         color = colors.onSurface,
                     )
                     Text(
-                        text = "v$appVersionShort · Apache 2.0, OFL fonts & privacy",
+                        text = "v$appVersionShort · Apache 2.0, OFL fonts & privacy policy",
                         fontFamily = CloisFonts.RedHatDisplay,
                         fontSize = 12.sp,
                         color = colors.onSurfaceVariant,
