@@ -468,7 +468,7 @@ const PRIVACY_HTML = renderPage({
   activeNav: "privacy",
   body: `
     <article class="card">
-      <h1>Privacy Policy — Clois Gaeilge, Feic Gaeilge</h1>
+      <h1>Clois Gaeilge, Feic Gaeilge</h1>
       <div class="meta-row">
         <span><strong>Effective Date:</strong> December 2026</span>
         <span><strong>Android Package:</strong> <code>eu.cloisfeicgaeilge</code></span>
