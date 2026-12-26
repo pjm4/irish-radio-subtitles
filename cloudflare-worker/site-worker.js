@@ -408,7 +408,6 @@ const HOME_HTML = renderPage({
   body: `
     <section class="card">
       <span class="eyebrow">Android App &middot; Open Source (Apache 2.0)</span>
-      <h1>Hear Irish, See Irish.</h1>
       <p class="lead">
         <strong>Clois Gaeilge, Feic Gaeilge</strong> helps Irish language learners follow live 24/7 radio from
         <strong>RTÉ Raidió na Gaeltachta</strong> with synchronised real-time Irish (Gaeilge) and English subtitles,
