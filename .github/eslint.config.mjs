@@ -51,6 +51,7 @@ export default [
         TextEncoder: "readonly",
         URL: "readonly",
         URLSearchParams: "readonly",
+        atob: "readonly",
         console: "readonly",
         crypto: "readonly",
         fetch: "readonly",

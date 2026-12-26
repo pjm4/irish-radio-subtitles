@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -25,6 +26,7 @@ import {
 } from "../publisher/hls-publisher.mjs";
 import { alignSegmentWords, estimateIrishWordWeight } from "../publisher/word-align.mjs";
 import { computeLogRmsEnvelope, computeVocalBandEnvelope, scoreYamnetFrames } from "../publisher/yamnet/yamnet-gate.mjs";
+import siteWorker from "../cloudflare-worker/site-worker.js";
 
 function makeSyntheticAdtsFrames(count, { sampleRateIdx = 4, payloadLen = 40 } = {}) {
   // sampleRateIdx: 3 = 48000 Hz, 4 = 44100 Hz, 5 = 32000 Hz
@@ -437,4 +439,54 @@ test("word-align uses Irish syllables, ABAIR /subtitles utterances, pause-to-pun
     assert.ok(safeFlat.wt[i * 2 + 1] >= safeFlat.wt[i * 2]);
     if (i > 0) assert.ok(safeFlat.wt[i * 2] >= safeFlat.wt[(i - 1) * 2 + 1]);
   }
+});
+
+test("cloudflare site-worker serves real app icons, tactile theme switch, valid CSP hashes, and /privacy without duplicate eyebrow", async () => {
+  for (const route of ["/", "/privacy"]) {
+    const res = await siteWorker.fetch(new Request(`https://cloisfeicgaeilge.eu${route}`));
+    assert.equal(res.status, 200);
+    const csp = res.headers.get("Content-Security-Policy") || "";
+    const html = await res.text();
+
+    // Every inline <script> must match a sha256 hash in Content-Security-Policy
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    assert.equal(scripts.length, 2, `Expected 2 inline scripts on ${route}`);
+    for (const src of scripts) {
+      const digest = crypto.createHash("sha256").update(src, "utf8").digest("base64");
+      assert.ok(csp.includes(`'sha256-${digest}'`), `Missing CSP hash for script on ${route}: 'sha256-${digest}'`);
+    }
+
+    assert.ok(html.includes('role="switch"'), `Expected tactile theme switch on ${route}`);
+    assert.ok(!html.includes('>GitHub</a>'), `Did not expect external GitHub pill in top nav on ${route}`);
+    const footer = html.match(/<footer[\s\S]*?<\/footer>/)?.[0] || "";
+    assert.ok(!footer.includes('/privacy'), `Did not expect duplicate Privacy Policy link in footer on ${route}`);
+    if (route === "/privacy") {
+      assert.ok(!footer.includes("<a "), "Did not expect duplicate footer links on /privacy");
+    } else {
+      assert.ok(footer.includes("Source Code") && footer.includes('data-contact="text"'));
+    }
+    assert.ok(html.includes('src="/favicon.png"') && html.includes('src="/favicon-dark.jpg"'));
+    if (route === "/") {
+      assert.ok(!html.includes('class="actions"'));
+    }
+    if (route === "/privacy") {
+      assert.ok(!html.includes('<span class="eyebrow">Privacy Policy</span>'));
+    }
+  }
+
+  const lightIcon = await siteWorker.fetch(new Request("https://cloisfeicgaeilge.eu/favicon.png"));
+  assert.equal(lightIcon.status, 200);
+  assert.equal(lightIcon.headers.get("Content-Type"), "image/png");
+  const pngBytes = new Uint8Array(await lightIcon.arrayBuffer());
+  assert.deepEqual([...pngBytes.slice(0, 4)], [0x89, 0x50, 0x4e, 0x47]); // PNG magic
+
+  const darkIcon = await siteWorker.fetch(new Request("https://cloisfeicgaeilge.eu/favicon-dark.jpg"));
+  assert.equal(darkIcon.status, 200);
+  assert.equal(darkIcon.headers.get("Content-Type"), "image/jpeg");
+  const jpgBytes = new Uint8Array(await darkIcon.arrayBuffer());
+  assert.deepEqual([...jpgBytes.slice(0, 2)], [0xff, 0xd8]); // JPEG magic
+
+  const oldSvg = await siteWorker.fetch(new Request("https://cloisfeicgaeilge.eu/favicon.svg"));
+  assert.equal(oldSvg.status, 301);
+  assert.equal(oldSvg.headers.get("Location"), "https://cloisfeicgaeilge.eu/favicon.png");
 });
