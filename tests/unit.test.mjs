@@ -474,17 +474,33 @@ test("cloudflare site-worker serves real app icons, tactile theme switch, valid 
     }
   }
 
-  const lightIcon = await siteWorker.fetch(new Request("https://cloisfeicgaeilge.eu/favicon.png"));
-  assert.equal(lightIcon.status, 200);
-  assert.equal(lightIcon.headers.get("Content-Type"), "image/png");
-  const pngBytes = new Uint8Array(await lightIcon.arrayBuffer());
-  assert.deepEqual([...pngBytes.slice(0, 4)], [0x89, 0x50, 0x4e, 0x47]); // PNG magic
+  const lightFile = fs.readFileSync(new URL("../cloudflare-worker/icon-light.png", import.meta.url));
+  assert.deepEqual([...lightFile.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]); // PNG magic
+  const darkFile = fs.readFileSync(new URL("../cloudflare-worker/icon-dark.jpg", import.meta.url));
+  assert.deepEqual([...darkFile.subarray(0, 2)], [0xff, 0xd8]); // JPEG magic
 
-  const darkIcon = await siteWorker.fetch(new Request("https://cloisfeicgaeilge.eu/favicon-dark.jpg"));
-  assert.equal(darkIcon.status, 200);
-  assert.equal(darkIcon.headers.get("Content-Type"), "image/jpeg");
-  const jpgBytes = new Uint8Array(await darkIcon.arrayBuffer());
-  assert.deepEqual([...jpgBytes.slice(0, 2)], [0xff, 0xd8]); // JPEG magic
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (targetUrl) => {
+    const u = String(targetUrl);
+    if (u.endsWith("/cloudflare-worker/icon-light.png")) return new Response(lightFile, { status: 200 });
+    if (u.endsWith("/cloudflare-worker/icon-dark.jpg")) return new Response(darkFile, { status: 200 });
+    return new Response("not found", { status: 404 });
+  };
+  try {
+    const lightIcon = await siteWorker.fetch(new Request("https://cloisfeicgaeilge.eu/favicon.png"));
+    assert.equal(lightIcon.status, 200);
+    assert.equal(lightIcon.headers.get("Content-Type"), "image/png");
+    const pngBytes = new Uint8Array(await lightIcon.arrayBuffer());
+    assert.deepEqual([...pngBytes.slice(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+
+    const darkIcon = await siteWorker.fetch(new Request("https://cloisfeicgaeilge.eu/favicon-dark.jpg"));
+    assert.equal(darkIcon.status, 200);
+    assert.equal(darkIcon.headers.get("Content-Type"), "image/jpeg");
+    const jpgBytes = new Uint8Array(await darkIcon.arrayBuffer());
+    assert.deepEqual([...jpgBytes.slice(0, 2)], [0xff, 0xd8]);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 
   const oldSvg = await siteWorker.fetch(new Request("https://cloisfeicgaeilge.eu/favicon.svg"));
   assert.equal(oldSvg.status, 301);
