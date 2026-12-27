@@ -117,9 +117,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     private var lastStopWasExplicit = false
     private var clearCardsOnNextPlay = false
     private var lastBufferGeneration = 0
-    private var hasAlignedInitialLiveSubtitle = false
-    private var lastLiveAutoAlignElapsedMs: Long = 0L
-    private var lastAlignedLatestEndUtcMs: Long = 0L
     private var maxReachedPlaybackUtcMs = 0L
     private var lastAppliedCalibrationOffsetMs: Long? = null
     private var lastRawFeedSegments: List<SubtitleSegment> = emptyList()
@@ -221,9 +218,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 val bufferReset = effectiveSnap.bufferGeneration != lastBufferGeneration
                 if (bufferReset) {
                     lastBufferGeneration = effectiveSnap.bufferGeneration
-                    hasAlignedInitialLiveSubtitle = false
-                    lastLiveAutoAlignElapsedMs = 0L
-                    lastAlignedLatestEndUtcMs = 0L
                     maxReachedPlaybackUtcMs = 0L
                     lastAppliedCalibrationOffsetMs = null
                     resetPreRollAdState()
@@ -312,12 +306,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val activeIdx = findActiveSegmentIndex(trimmedSegments, effectiveUtc)
                 val activeKey = findActiveCardKey(nextCards, effectiveUtc)
-                if (activeKey != null && !hasAlignedInitialLiveSubtitle) {
-                    val activeCard = nextCards.firstOrNull { it.key == activeKey }
-                    if (activeCard != null && (activeCard.isMusicGroup || effectiveUtc <= activeCard.startUtcMs + INITIAL_MID_CARD_ALIGN_THRESHOLD_MS)) {
-                        hasAlignedInitialLiveSubtitle = true
-                    }
-                }
                 val nextHasEnteredBroadcast = !bufferReset && (
                     cur.hasEnteredBroadcast ||
                         (!effectiveSnap.isAdPlaying && effectiveSnap.playbackUtcMs > 0L)
@@ -555,9 +543,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             if (!feedActive) {
                 feedActive = true
                 lastStopWasExplicit = false
-                if (clearCardsOnNextPlay || _uiState.value.cards.isEmpty()) {
-                    hasAlignedInitialLiveSubtitle = false
-                }
                 val resumingFromBackground = pausedSubtitlesInBackground
                 pausedSubtitlesInBackground = false
                 val shouldClearPrevious = clearCardsOnNextPlay
@@ -705,9 +690,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         quotaJob = null
         lastStopWasExplicit = true
         clearCardsOnNextPlay = true
-        hasAlignedInitialLiveSubtitle = false
-        lastLiveAutoAlignElapsedMs = 0L
-        lastAlignedLatestEndUtcMs = 0L
         maxReachedPlaybackUtcMs = 0L
         lastAppliedCalibrationOffsetMs = null
         pausedSubtitlesInBackground = false
@@ -934,9 +916,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     fun jumpToLive() {
         lastStopWasExplicit = false
         val state = _uiState.value
-        if (state.cards.isEmpty()) {
-            hasAlignedInitialLiveSubtitle = false
-        }
         _uiState.update { it.copy(isSessionActive = true) }
         val maxSubtitleTargetUtcMs = if (feedActive && state.player.isLiveStreamActive) {
             val latestSeg = lastRawFeedSegments.lastOrNull { !it.isAd }
@@ -1694,8 +1673,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     lastRawFeedSegments = feed.segments
                     hlsPlayer.calibrateTimingsAsync(feed.segments)
-                    val prevLatestPlayableEndUtcMs = _uiState.value.cards
-                        .lastOrNull { !it.isMissedGap && !it.isAd }?.endUtcMs ?: 0L
                     _uiState.update { cur ->
                         val curPlayer = hlsPlayer.state.value
                         val effectiveUtc = if (curPlayer.playbackUtcMs > 0L) curPlayer.playbackUtcMs + cur.syncOffsetMs else 0L
@@ -1751,12 +1728,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                             else -> "Synced (${mergedSegments.size} segments)"
                         }
                         val nextActiveKey = findActiveCardKey(mergedCards, effectiveUtc)
-                        if (nextActiveKey != null && !hasAlignedInitialLiveSubtitle) {
-                            val activeCard = mergedCards.firstOrNull { it.key == nextActiveKey }
-                            if (activeCard != null && (activeCard.isMusicGroup || effectiveUtc <= activeCard.startUtcMs + INITIAL_MID_CARD_ALIGN_THRESHOLD_MS)) {
-                                hasAlignedInitialLiveSubtitle = true
-                            }
-                        }
                         cur.copy(
                             hasEnteredBroadcast = cur.hasEnteredBroadcast ||
                                 (!curPlayer.isAdPlaying && curPlayer.playbackUtcMs > 0L),
@@ -1778,58 +1749,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                             activeSegmentIndex = findActiveSegmentIndex(mergedSegments, effectiveUtc),
                             activeCardKey = nextActiveKey,
                         )
-                    }
-                    // Keep live playback aligned onto arriving subtitles when playback outruns
-                    // the publisher (startup/resume backlog, post-ad entry, or temporary API latency
-                    // spike) so cards highlight cleanly from word #1 instead of streaming in dimmed.
-                    run {
-                        val after = _uiState.value
-                        val p = after.player
-                        val latestPlayable = after.cards.lastOrNull { !it.isMissedGap && !it.isAd }
-                        if (
-                            latestPlayable != null &&
-                            p.isLiveStreamActive &&
-                            !p.isBehindLive &&
-                            !p.isAdPlaying &&
-                            p.isPlaying &&
-                            p.bufferStartUtcMs > 0L &&
-                            latestPlayable.endUtcMs > p.bufferStartUtcMs + 2_000L
-                        ) {
-                            val overshotLatest = after.activeCardKey == null &&
-                                after.syncedUtcMs > latestPlayable.endUtcMs &&
-                                (after.syncedUtcMs - latestPlayable.endUtcMs) <= 35_000L
-                            val lateInitialMidCard = !hasAlignedInitialLiveSubtitle &&
-                                !latestPlayable.isMusicGroup &&
-                                after.activeCardKey == latestPlayable.key &&
-                                after.syncedUtcMs > latestPlayable.startUtcMs + INITIAL_MID_CARD_ALIGN_THRESHOLD_MS
-                            val nowElapsed = SystemClock.elapsedRealtime()
-                            val hasFreshPlayable = latestPlayable.endUtcMs > prevLatestPlayableEndUtcMs &&
-                                latestPlayable.endUtcMs > lastAlignedLatestEndUtcMs
-                            val canRecoverOngoing = hasAlignedInitialLiveSubtitle &&
-                                overshotLatest &&
-                                hasFreshPlayable &&
-                                (nowElapsed - lastLiveAutoAlignElapsedMs) >= LIVE_RECOVER_ALIGN_COOLDOWN_MS
-                            if ((!hasAlignedInitialLiveSubtitle && (overshotLatest || lateInitialMidCard)) || canRecoverOngoing) {
-                                val alignTargetUtcMs = if (latestPlayable.isMusicGroup) {
-                                    val nearEnd = maxOf(latestPlayable.startUtcMs + 50L, latestPlayable.endUtcMs - 3_000L)
-                                    maxOf(nearEnd - after.syncOffsetMs, p.bufferStartUtcMs)
-                                } else {
-                                    cardSeekTargetUtcMs(
-                                        latestPlayable,
-                                        after.syncOffsetMs,
-                                        p.bufferStartUtcMs,
-                                    )
-                                }
-                                if (hlsPlayer.alignLivePlaybackToUtcMs(alignTargetUtcMs)) {
-                                    hasAlignedInitialLiveSubtitle = true
-                                    lastLiveAutoAlignElapsedMs = nowElapsed
-                                    lastAlignedLatestEndUtcMs = latestPlayable.endUtcMs
-                                    maxReachedPlaybackUtcMs = alignTargetUtcMs + after.syncOffsetMs
-                                }
-                            } else if (!hasAlignedInitialLiveSubtitle && after.activeCardKey != null) {
-                                hasAlignedInitialLiveSubtitle = true
-                            }
-                        }
                     }
                 }.onFailure { err ->
                     consecutiveFailures = (consecutiveFailures + 1).coerceAtMost(4)
@@ -2334,8 +2253,6 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         private const val SPEECH_LEAD_IN_MS = 250L
         private const val UPCOMING_REVEAL_LEAD_MS = 250L
         private const val ACTIVE_CARD_LEAD_IN_MS = 350L
-        private const val INITIAL_MID_CARD_ALIGN_THRESHOLD_MS = 4_000L
-        private const val LIVE_RECOVER_ALIGN_COOLDOWN_MS = 25_000L
         private const val QUOTA_AUTO_REFRESH_MS = 60_000L
         private const val QUOTA_RETRY_COOLDOWN_MS = 15_000L
         private const val AD_LOOKUP_RETRY_MS = 3_500L

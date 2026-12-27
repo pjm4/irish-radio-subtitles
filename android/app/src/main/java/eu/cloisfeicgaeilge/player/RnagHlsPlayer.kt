@@ -291,7 +291,10 @@ class RnagHlsPlayer(context: Context) {
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
             if (isLiveMode && !timeline.isEmpty) {
                 if (pendingSeekToLiveFrontier) {
-                    if (!forceFrontierSeek && exoPlayer.playbackState == Player.STATE_READY && exoPlayer.currentPosition > 2_000L) {
+                    if (
+                        !forceFrontierSeek &&
+                        (exoPlayer.isPlaying || (exoPlayer.playbackState == Player.STATE_READY && exoPlayer.currentPosition > 0L))
+                    ) {
                         // Already playing smoothly on cold start — avoid a jarring late frontier seek
                         pendingSeekToLiveFrontier = false
                     } else if (seekToLiveFrontierInTimeline(requireFullFrontier = !forceFrontierSeek)) {
@@ -929,26 +932,6 @@ class RnagHlsPlayer(context: Context) {
             exoPlayer.seekTo(nextPos)
         }
         refreshClock()
-    }
-
-    /**
-     * Gently aligns live playback onto the live subtitle frontier when initial subtitles arrive
-     * behind ExoPlayer (e.g. right after a pre-roll ad where playback entered RTÉ's live edge
-     * only ~10s behind real time) without marking the session as timeshifted.
-     */
-    fun alignLivePlaybackToUtcMs(targetUtcMs: Long): Boolean {
-        if (!isLiveMode || isLocalReplaySource || isTimeshiftedBehindLive) return false
-        val estEdgeUtcMs = ramBuffer.getEstimatedLiveEdgeUtcMs()
-        if (
-            estEdgeUtcMs > 0L &&
-            (estEdgeUtcMs - targetUtcMs) > DEFAULT_LIVE_OFFSET_MS + MAX_SUBTITLE_EDGE_CAP_BEHIND_FRONTIER_MS
-        ) {
-            return false
-        }
-        if (!seekInLiveTimeline(targetUtcMs)) return false
-        isTimeshiftedBehindLive = false
-        refreshClock()
-        return true
     }
 
     /**
