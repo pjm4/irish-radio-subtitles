@@ -229,6 +229,7 @@ fun MainScreen(
                 viewModel.setPlaybackSpeed(next)
             },
             onSelectEnglishMode = { mode -> viewModel.setEnglishMode(mode) },
+            onSelectAppLanguage = { lang -> viewModel.setAppLanguage(lang) },
             onSelectThemeMode = { mode -> viewModel.setThemeMode(mode) },
             onCardTap = { card -> viewModel.onCardTap(card) },
             onCardDoubleTap = { card -> viewModel.onCardDoubleTap(card) },
@@ -272,6 +273,7 @@ internal fun MainScreenContent(
     onJumpLive: () -> Unit,
     onCycleSpeed: () -> Unit,
     onSelectEnglishMode: (EnglishDisplayMode) -> Unit,
+    onSelectAppLanguage: (AppLanguage) -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onCardTap: (DisplayCard) -> Unit,
     onCardDoubleTap: (DisplayCard) -> Unit,
@@ -576,6 +578,7 @@ internal fun MainScreenContent(
                     }
 
                     if (hasError) {
+                        val res = appResources()
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
@@ -584,13 +587,13 @@ internal fun MainScreenContent(
                         ) {
                             FeedErrorBanner(
                                 title = when {
-                                    state.player.errorMessage != null -> "Audio stream interrupted"
-                                    !state.feedError.isNullOrBlank() -> state.feedError
-                                    else -> "Subtitle feed unavailable"
+                                    state.player.errorMessage != null -> appString(R.string.error_audio_interrupted)
+                                    !state.feedError.isNullOrBlank() -> localizeErrorMessage(state.feedError, res)
+                                    else -> appString(R.string.error_feed_unavailable)
                                 },
                                 subtitle = when {
-                                    state.player.errorMessage != null -> state.player.errorMessage
-                                    else -> "Live radio continues; tap Retry to reconnect subtitles."
+                                    state.player.errorMessage != null -> localizeErrorMessage(state.player.errorMessage, res)
+                                    else -> appString(R.string.error_feed_retry_hint)
                                 },
                                 onRetry = onRetryFeed,
                             )
@@ -603,7 +606,7 @@ internal fun MainScreenContent(
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                         ) {
                             WakingStatusStrip(
-                                text = state.feedStatus.ifBlank { "Waking subtitle server..." },
+                                text = appString(R.string.status_waking_server),
                             )
                         }
                     }
@@ -653,23 +656,24 @@ internal fun MainScreenContent(
                     StationHeroStrip(station = state.station)
 
                     if (hasError) {
+                        val res = appResources()
                         Spacer(Modifier.height(10.dp))
                         FeedErrorBanner(
                             title = when {
-                                state.player.errorMessage != null -> "Audio stream interrupted"
-                                !state.feedError.isNullOrBlank() -> state.feedError
-                                else -> "Subtitle feed unavailable"
+                                state.player.errorMessage != null -> appString(R.string.error_audio_interrupted)
+                                !state.feedError.isNullOrBlank() -> localizeErrorMessage(state.feedError, res)
+                                else -> appString(R.string.error_feed_unavailable)
                             },
                             subtitle = when {
-                                state.player.errorMessage != null -> state.player.errorMessage
-                                else -> "Live radio continues; tap Retry to reconnect subtitles."
+                                state.player.errorMessage != null -> localizeErrorMessage(state.player.errorMessage, res)
+                                else -> appString(R.string.error_feed_retry_hint)
                             },
                             onRetry = onRetryFeed,
                         )
                     } else if (!showEmptyCenter && state.isWakingServer && !isQuotaExhausted) {
                         Spacer(Modifier.height(10.dp))
                         WakingStatusStrip(
-                            text = state.feedStatus.ifBlank { "Waking subtitle server..." },
+                            text = appString(R.string.status_waking_server),
                         )
                     }
 
@@ -766,6 +770,8 @@ internal fun MainScreenContent(
             abairQuotaError = state.abairQuotaError,
             englishMode = state.englishMode,
             onSelectEnglishMode = onSelectEnglishMode,
+            appLanguage = state.appLanguage,
+            onSelectAppLanguage = onSelectAppLanguage,
             themeMode = state.themeMode,
             onSelectThemeMode = onSelectThemeMode,
             appBuild = state.appBuild,
@@ -790,10 +796,11 @@ private fun AcousticEmblem(
     modifier: Modifier = Modifier,
 ) {
     val colors = CloisTheme.colors
+    val emblemDesc = appString(R.string.cd_brand_emblem)
     if (colors.isDark) {
         Image(
             painter = painterResource(id = R.drawable.art_emblem_dark),
-            contentDescription = "Clois Gaeilge, Feic Gaeilge acoustic emblem",
+            contentDescription = emblemDesc,
             contentScale = ContentScale.Crop,
             modifier = modifier
                 .size(size)
@@ -803,7 +810,7 @@ private fun AcousticEmblem(
     } else {
         Image(
             painter = painterResource(id = R.drawable.art_emblem_light),
-            contentDescription = "Clois Gaeilge, Feic Gaeilge acoustic emblem",
+            contentDescription = emblemDesc,
             contentScale = ContentScale.Fit,
             modifier = modifier.size(size),
         )
@@ -916,7 +923,7 @@ private fun BrandHeader(
             AcousticEmblem(size = 40.dp)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Clois\u00A0Gaeilge, Feic\u00A0Gaeilge",
+                    text = appString(R.string.app_brand_title_nbsp),
                     fontFamily = CloisFonts.Newsreader,
                     fontSize = 19.5.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -925,7 +932,7 @@ private fun BrandHeader(
                     color = colors.onSurface,
                 )
                 Text(
-                    text = "Hear Irish, See Irish",
+                    text = appString(R.string.app_brand_subtitle),
                     fontFamily = CloisFonts.RedHatDisplay,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
@@ -936,9 +943,9 @@ private fun BrandHeader(
             }
             LongHoldTooltip(
                 text = when {
-                    hasError -> "Settings · Feed issue"
-                    isLowQuota -> "Settings · Daily subtitle quota low"
-                    else -> "Settings, theme & daily quota"
+                    hasError -> appString(R.string.tooltip_settings_error)
+                    isLowQuota -> appString(R.string.tooltip_settings_low_quota)
+                    else -> appString(R.string.tooltip_settings_default)
                 },
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -955,7 +962,11 @@ private fun BrandHeader(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = CloisIcons.Tune,
-                                contentDescription = if (isLowQuota) "Settings (low or exhausted token quota)" else "Open settings",
+                                contentDescription = if (isLowQuota) {
+                                    appString(R.string.cd_settings_low_quota)
+                                } else {
+                                    appString(R.string.cd_open_settings)
+                                },
                                 tint = colors.onSurface,
                                 modifier = Modifier.size(20.dp),
                             )
@@ -1081,7 +1092,7 @@ private fun StationNameWithDisclaimerInfo(
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = CloisIcons.InfoOutlined,
-                contentDescription = "Station disclaimer",
+                contentDescription = appString(R.string.cd_station_disclaimer),
                 tint = if (showPopover) colors.primary else iconTint,
                 modifier = Modifier.size(iconSize),
             )
@@ -1178,14 +1189,14 @@ private fun StationDisclaimerPopup(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "Clois Gaeilge, Feic Gaeilge is not affiliated with or endorsed by RTÉ or Raidió na Gaeltachta. Audio streams directly from RTÉ’s public broadcast.",
+                        text = appString(R.string.disclaimer_affiliation),
                         fontFamily = CloisFonts.RedHatDisplay,
                         fontSize = 12.sp,
                         lineHeight = 17.sp,
                         color = colors.inverseOnSurface.copy(alpha = 0.9f),
                     )
                     Text(
-                        text = "Live Irish transcription is powered by Abair.ie, hosted by Trinity College Dublin. As subtitles are generated automatically from live radio, occasional inaccuracies may occur.",
+                        text = appString(R.string.disclaimer_abair),
                         fontFamily = CloisFonts.RedHatDisplay,
                         fontSize = 12.sp,
                         lineHeight = 17.sp,
@@ -1275,7 +1286,7 @@ private fun FeedErrorBanner(
                     .clickable(onClick = onRetry),
             ) {
                 Text(
-                    text = "Retry",
+                    text = appString(R.string.action_retry),
                     fontFamily = CloisFonts.RedHatDisplay,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -1332,6 +1343,8 @@ private fun IdleHeroStage(
     modifier: Modifier = Modifier,
 ) {
     val colors = CloisTheme.colors
+    val language = LocalAppLanguage.current
+    val res = appResources()
     var showAsrTooltip by remember { mutableStateOf(false) }
     var showStationDisclaimer by remember { mutableStateOf(false) }
     BackHandler(enabled = showAsrTooltip) {
@@ -1342,12 +1355,18 @@ private fun IdleHeroStage(
     var footerHeightPx by remember { mutableIntStateOf(0) }
     var asrCenterXInRootPx by remember { mutableFloatStateOf(-1f) }
     val density = LocalDensity.current
-    val resolvedAttribution = remember(attribution) {
-        attribution
-            .ifBlank { "Irish ASR powered by ABAIR · Trinity College Dublin" }
-            .replace("(abair.ie, Trinity College Dublin)", "· Trinity College Dublin")
-            .trim()
+    val defaultAttribution = appString(R.string.attribution_abair)
+    val resolvedAttribution = remember(attribution, language, defaultAttribution) {
+        if (language == AppLanguage.IRISH) {
+            defaultAttribution
+        } else {
+            attribution
+                .ifBlank { defaultAttribution }
+                .replace("(abair.ie, Trinity College Dublin)", "· Trinity College Dublin")
+                .trim()
+        }
     }
+    val localizedError = errorMessage?.takeIf { it.isNotBlank() }?.let { localizeErrorMessage(it, res) }
 
     Box(
         modifier = modifier
@@ -1381,13 +1400,16 @@ private fun IdleHeroStage(
                         Modifier.fillMaxWidth()
                     },
                 ) {
-                    val welcomeHeading = remember {
+                    val welcomeText = appString(R.string.welcome_heading)
+                    val welcomeHeading = remember(welcomeText) {
                         buildAnnotatedString {
-                            append("Fáilte go Raidió na Gaeltachta\u00A0")
+                            append(welcomeText)
+                            append("\u00A0")
                             appendInlineContent("stationInfo", "[info]")
                         }
                     }
-                    val welcomeInlineContent = remember(colors, showStationDisclaimer) {
+                    val disclaimerDesc = appString(R.string.cd_station_disclaimer)
+                    val welcomeInlineContent = remember(colors, showStationDisclaimer, disclaimerDesc) {
                         mapOf(
                             "stationInfo" to InlineTextContent(
                                 Placeholder(
@@ -1402,7 +1424,7 @@ private fun IdleHeroStage(
                                 ) {
                                     Icon(
                                         imageVector = CloisIcons.InfoOutlined,
-                                        contentDescription = "Station disclaimer",
+                                        contentDescription = disclaimerDesc,
                                         tint = if (showStationDisclaimer) {
                                             colors.primary
                                         } else {
@@ -1467,10 +1489,11 @@ private fun IdleHeroStage(
                                     modifier = Modifier.size(84.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
+                                        val celticEmblemDesc = appString(R.string.cd_celtic_emblem)
                                         if (colors.isDark) {
                                             Image(
                                                 painter = painterResource(id = R.drawable.art_emblem_dark),
-                                                contentDescription = "Acoustic Celtic emblem",
+                                                contentDescription = celticEmblemDesc,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier
                                                     .size(72.dp)
@@ -1479,7 +1502,7 @@ private fun IdleHeroStage(
                                         } else {
                                             Image(
                                                 painter = painterResource(id = R.drawable.art_emblem_light),
-                                                contentDescription = "Acoustic Celtic emblem",
+                                                contentDescription = celticEmblemDesc,
                                                 contentScale = ContentScale.Fit,
                                                 modifier = Modifier.size(54.dp),
                                             )
@@ -1512,7 +1535,7 @@ private fun IdleHeroStage(
                                         ) { showStationDisclaimer = !showStationDisclaimer },
                                 )
                                 Text(
-                                    text = "Tune in to live Irish radio with real-time Irish subtitles, English translations, and instant word help.",
+                                    text = appString(R.string.idle_hero_body),
                                     fontFamily = CloisFonts.RedHatDisplay,
                                     fontSize = 13.5.sp,
                                     lineHeight = 19.5.sp,
@@ -1521,7 +1544,7 @@ private fun IdleHeroStage(
 
                                 Spacer(Modifier.height(4.dp))
 
-                                LongHoldTooltip(text = "Stream RTÉ Raidió na Gaeltachta live") {
+                                LongHoldTooltip(text = appString(R.string.tooltip_listen_live)) {
                                     Button(
                                         onClick = onListenLive,
                                         shape = RoundedCornerShape(999.dp),
@@ -1542,7 +1565,7 @@ private fun IdleHeroStage(
                                         )
                                         Spacer(Modifier.width(8.dp))
                                         Text(
-                                            text = "Listen Live",
+                                            text = appString(R.string.action_listen_live),
                                             fontFamily = CloisFonts.RedHatDisplay,
                                             fontSize = 14.5.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -1550,9 +1573,9 @@ private fun IdleHeroStage(
                                     }
                                 }
 
-                                if (!errorMessage.isNullOrBlank()) {
+                                if (!localizedError.isNullOrBlank()) {
                                     Text(
-                                        text = errorMessage,
+                                        text = localizedError,
                                         fontFamily = CloisFonts.RedHatDisplay,
                                         fontSize = 12.sp,
                                         color = colors.error,
@@ -1608,10 +1631,11 @@ private fun IdleHeroStage(
                                     modifier = Modifier.size(96.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
+                                        val celticEmblemDesc = appString(R.string.cd_celtic_emblem)
                                         if (colors.isDark) {
                                             Image(
                                                 painter = painterResource(id = R.drawable.art_emblem_dark),
-                                                contentDescription = "Acoustic Celtic emblem",
+                                                contentDescription = celticEmblemDesc,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier
                                                     .size(82.dp)
@@ -1620,7 +1644,7 @@ private fun IdleHeroStage(
                                         } else {
                                             Image(
                                                 painter = painterResource(id = R.drawable.art_emblem_light),
-                                                contentDescription = "Acoustic Celtic emblem",
+                                                contentDescription = celticEmblemDesc,
                                                 contentScale = ContentScale.Fit,
                                                 modifier = Modifier.size(62.dp),
                                             )
@@ -1655,7 +1679,7 @@ private fun IdleHeroStage(
                                         ) { showStationDisclaimer = !showStationDisclaimer },
                                 )
                                 Text(
-                                    text = "Tune in to live Irish radio with real-time Irish subtitles, English translations, and instant word help.",
+                                    text = appString(R.string.idle_hero_body),
                                     fontFamily = CloisFonts.RedHatDisplay,
                                     fontSize = 14.5.sp,
                                     lineHeight = 21.5.sp,
@@ -1665,7 +1689,7 @@ private fun IdleHeroStage(
 
                                 Spacer(Modifier.height(8.dp))
 
-                                LongHoldTooltip(text = "Stream RTÉ Raidió na Gaeltachta live") {
+                                LongHoldTooltip(text = appString(R.string.tooltip_listen_live)) {
                                     Button(
                                         onClick = onListenLive,
                                         shape = RoundedCornerShape(999.dp),
@@ -1686,7 +1710,7 @@ private fun IdleHeroStage(
                                         )
                                         Spacer(Modifier.width(8.dp))
                                         Text(
-                                            text = "Listen Live",
+                                            text = appString(R.string.action_listen_live),
                                             fontFamily = CloisFonts.RedHatDisplay,
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.SemiBold,
@@ -1694,10 +1718,10 @@ private fun IdleHeroStage(
                                     }
                                 }
 
-                                if (!errorMessage.isNullOrBlank()) {
+                                if (!localizedError.isNullOrBlank()) {
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        text = errorMessage,
+                                        text = localizedError,
                                         fontFamily = CloisFonts.RedHatDisplay,
                                         fontSize = 12.sp,
                                         color = colors.error,
@@ -1772,6 +1796,8 @@ private fun IdleHeroStage(
                     shadowElevation = 8.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
+                    val asrTooltipTitle = appString(R.string.asr_tooltip_title)
+                    val asrTooltipBody = appString(R.string.asr_tooltip_body)
                     Text(
                         text = buildAnnotatedString {
                             withStyle(
@@ -1780,9 +1806,10 @@ private fun IdleHeroStage(
                                     color = colors.inverseOnSurface,
                                 ),
                             ) {
-                                append("Automatic Speech Recognition")
+                                append(asrTooltipTitle)
                             }
-                            append(" — live Irish speech-to-text transcription.")
+                            append(" ")
+                            append(asrTooltipBody)
                         },
                         fontFamily = CloisFonts.RedHatDisplay,
                         fontSize = 12.sp,
@@ -1914,90 +1941,103 @@ private fun ListeningStateCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = CloisTheme.colors
+    val res = appResources()
     val isSkippingPreRollAd = state.feedStatus.contains("pre-roll ad", ignoreCase = true)
     val isActiveSession = state.player.isPlaying || state.player.isBuffering || state.player.playWhenReady
-    val (headlineGa, subtitleEn, progressPillText) = when {
+    val (headlineGa, subtitleText, progressPillText) = when {
         state.player.errorMessage != null ->
-            Triple("Earráid sa sruth", state.player.errorMessage, null)
+            Triple(
+                appString(R.string.listening_headline_error),
+                localizeErrorMessage(state.player.errorMessage, res),
+                null,
+            )
         state.player.isAdPlaying && isActiveSession -> {
-            val en = when {
-                state.isCachingPreRollAd ->
-                    "Transcribing Irish ad for shared cache — subtitles appear shortly and load instantly next time."
-                state.abairQuota?.isExhausted == true ->
-                    "Ads on air — broadcast will return shortly."
-                state.isWakingServer ->
-                    "Ads on air — waking subtitle server from sleep (~10s)."
-                state.didWakeColdServer ->
-                    "Ads on air — server awake, subtitles ready when broadcast returns."
-                else ->
-                    "Ads on air — subtitles will appear once the broadcast returns."
+            val sub = when {
+                state.isCachingPreRollAd -> appString(R.string.listening_sub_ad_caching)
+                state.abairQuota?.isExhausted == true -> appString(R.string.listening_sub_ad_quota)
+                state.isWakingServer -> appString(R.string.listening_sub_ad_waking)
+                state.didWakeColdServer -> appString(R.string.listening_sub_ad_awake)
+                else -> appString(R.string.listening_sub_ad_waiting)
             }
             val pill = when {
-                state.isCachingPreRollAd -> "Transcribing Irish ad..."
+                state.isCachingPreRollAd -> appString(R.string.listening_pill_ad_caching)
                 state.abairQuota?.isExhausted == true -> null
-                state.isWakingServer -> "Waking subtitle server..."
-                state.didWakeColdServer -> "Server awake · Waiting for broadcast"
-                else -> "Ads on air · awaiting broadcast"
+                state.isWakingServer -> appString(R.string.listening_pill_waking)
+                state.didWakeColdServer -> appString(R.string.listening_pill_awake_waiting)
+                else -> appString(R.string.listening_pill_ads_waiting)
             }
-            Triple("Fógraí ar an aer...", en, pill)
+            Triple(appString(R.string.listening_headline_ads), sub, pill)
         }
         state.isWakingServer && isActiveSession && state.abairQuota?.isExhausted != true -> {
-            val en = if (state.player.isPlaying) {
-                "Waking subtitle server from sleep (~10s) — audio plays live while it starts."
+            val sub = if (state.player.isPlaying) {
+                appString(R.string.listening_sub_waking_playing)
             } else {
-                "Connecting to Raidió na Gaeltachta & waking subtitle server (~10s)..."
+                appString(R.string.listening_sub_waking_connecting)
             }
-            Triple("Ag dúiseacht an fhreastalaí...", en, "Waking subtitle server...")
+            Triple(
+                appString(R.string.listening_headline_waking),
+                sub,
+                appString(R.string.listening_pill_waking),
+            )
         }
         state.player.isPlaying -> {
             val isFeedDelayed = state.feedStatus.contains("spend cap", ignoreCase = true) ||
                 state.feedStatus.contains("rate limit", ignoreCase = true)
             when {
                 state.abairQuota?.isExhausted == true -> Triple(
-                    "Sroicheadh teorainn laethúil na bhfotheideal",
-                    "Daily subtitle quota reached. Audio plays live from RTÉ — subtitles resume automatically after Midnight UTC.",
+                    appString(R.string.listening_headline_quota_exhausted),
+                    appString(R.string.listening_sub_quota_playing),
                     null,
                 )
                 isFeedDelayed -> Triple(
-                    "Ag éisteacht le Raidió na Gaeltachta...",
-                    state.feedStatus,
+                    appString(R.string.listening_headline_listening),
+                    localizeErrorMessage(state.feedStatus, res),
                     null,
                 )
                 isSkippingPreRollAd -> Triple(
-                    "Ag ullmhú na bhfotheideal...",
-                    "Server awake — skipping RTÉ pre-roll ad before live subtitles.",
-                    "Skipping pre-roll ad...",
+                    appString(R.string.listening_headline_preparing),
+                    appString(R.string.listening_sub_skipping_ad),
+                    appString(R.string.listening_pill_skipping_ad),
                 )
                 state.didWakeColdServer -> Triple(
-                    "Ag ullmhú na bhfotheideal...",
-                    "Server awake — preparing first live subtitles...",
-                    "Server awake · Preparing subtitles...",
+                    appString(R.string.listening_headline_preparing),
+                    appString(R.string.listening_sub_awake_preparing),
+                    appString(R.string.listening_pill_awake_preparing),
                 )
                 else -> Triple(
-                    "Ag ullmhú na bhfotheideal...",
-                    "Listening live — first subtitles will appear shortly.",
-                    "Preparing live subtitles...",
+                    appString(R.string.listening_headline_preparing),
+                    appString(R.string.listening_sub_preparing),
+                    appString(R.string.listening_pill_preparing),
                 )
             }
         }
         state.player.isBuffering -> {
             if (state.abairQuota?.isExhausted == true) {
                 Triple(
-                    "Ag ceangal le Raidió na Gaeltachta...",
-                    "Connecting to live audio — daily subtitle quota reached (resets Midnight UTC).",
+                    appString(R.string.listening_headline_connecting),
+                    appString(R.string.listening_sub_buffering_quota),
                     null,
                 )
             } else {
-                val pill = if (state.didWakeColdServer) "Server awake · Connecting..." else "Connecting to stream..."
+                val pill = if (state.didWakeColdServer) {
+                    appString(R.string.listening_pill_awake_connecting)
+                } else {
+                    appString(R.string.listening_pill_connecting)
+                }
                 Triple(
-                    "Ag ceangal le Raidió na Gaeltachta...",
-                    "Connecting to Raidió na Gaeltachta — subtitles will appear shortly.",
+                    appString(R.string.listening_headline_connecting),
+                    appString(R.string.listening_sub_buffering),
                     pill,
                 )
             }
         }
-        else -> Triple("Ar sos", "Tap Play below to resume live Irish radio.", null)
+        else -> Triple(
+            appString(R.string.listening_headline_paused),
+            appString(R.string.listening_sub_paused),
+            null,
+        )
     }
+    val listeningEmblemDesc = appString(R.string.cd_listening_emblem)
 
     Box(
         modifier = modifier,
@@ -2036,7 +2076,7 @@ private fun ListeningStateCard(
                                 if (colors.isDark) {
                                     Image(
                                         painter = painterResource(id = R.drawable.art_emblem_dark),
-                                        contentDescription = "Listening emblem",
+                                        contentDescription = listeningEmblemDesc,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
                                             .size(62.dp)
@@ -2045,7 +2085,7 @@ private fun ListeningStateCard(
                                 } else {
                                     Image(
                                         painter = painterResource(id = R.drawable.art_emblem_light),
-                                        contentDescription = "Listening emblem",
+                                        contentDescription = listeningEmblemDesc,
                                         contentScale = ContentScale.Fit,
                                         modifier = Modifier.size(46.dp),
                                     )
@@ -2073,7 +2113,7 @@ private fun ListeningStateCard(
                             color = colors.onSurface,
                         )
                         Text(
-                            text = subtitleEn,
+                            text = subtitleText,
                             fontFamily = CloisFonts.RedHatDisplay,
                             fontSize = 14.sp,
                             lineHeight = 20.sp,
@@ -2146,7 +2186,7 @@ private fun ListeningStateCard(
                             if (colors.isDark) {
                                 Image(
                                     painter = painterResource(id = R.drawable.art_emblem_dark),
-                                    contentDescription = "Listening emblem",
+                                    contentDescription = listeningEmblemDesc,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .size(68.dp)
@@ -2155,7 +2195,7 @@ private fun ListeningStateCard(
                             } else {
                                 Image(
                                     painter = painterResource(id = R.drawable.art_emblem_light),
-                                    contentDescription = "Listening emblem",
+                                    contentDescription = listeningEmblemDesc,
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier.size(50.dp),
                                 )
@@ -2183,7 +2223,7 @@ private fun ListeningStateCard(
                             textAlign = TextAlign.Center,
                         )
                         Text(
-                            text = subtitleEn,
+                            text = subtitleText,
                             fontFamily = CloisFonts.RedHatDisplay,
                             fontSize = 14.5.sp,
                             lineHeight = 21.sp,
@@ -2263,19 +2303,31 @@ internal fun formatAdOffsetTime(offsetMs: Long): String {
 
 @Composable
 internal fun rememberUtcMidnightCountdown(): String {
-    var countdown by remember { mutableStateOf(formatTimeUntilUtcMidnight()) }
-    LaunchedEffect(Unit) {
+    val language = LocalAppLanguage.current
+    val res = appResources()
+    var countdown by remember(language, res) {
+        mutableStateOf(
+            res.getString(R.string.countdown_resets_in, formatTimeUntilUtcMidnightDuration(language = language)),
+        )
+    }
+    LaunchedEffect(language, res) {
         while (true) {
             val nowMs = System.currentTimeMillis()
             val msToNextMinute = 60_000L - (nowMs % 60_000L)
             delay((msToNextMinute + 50L).coerceIn(1_000L, 60_050L))
-            countdown = formatTimeUntilUtcMidnight()
+            countdown = res.getString(
+                R.string.countdown_resets_in,
+                formatTimeUntilUtcMidnightDuration(language = language),
+            )
         }
     }
     return countdown
 }
 
-internal fun formatTimeUntilUtcMidnight(now: Instant = Instant.now()): String {
+internal fun formatTimeUntilUtcMidnightDuration(
+    now: Instant = Instant.now(),
+    language: AppLanguage = AppLanguage.ENGLISH,
+): String {
     val nextMidnight = now.atOffset(ZoneOffset.UTC)
         .toLocalDate()
         .plusDays(1)
@@ -2286,8 +2338,21 @@ internal fun formatTimeUntilUtcMidnight(now: Instant = Instant.now()): String {
     val totalMinutes = ((remainingSec + 59L) / 60L).coerceAtLeast(1L)
     val hours = totalMinutes / 60L
     val mins = totalMinutes % 60L
-    val countdown = if (hours > 0L) "${hours}h ${mins}m" else "${mins}m"
-    return "Resets in $countdown · 00:00 UTC"
+    val hUnit = if (language == AppLanguage.IRISH) "u" else "h"
+    val mUnit = if (language == AppLanguage.IRISH) "n" else "m"
+    return if (hours > 0L) "${hours}$hUnit ${mins}$mUnit" else "${mins}$mUnit"
+}
+
+internal fun formatTimeUntilUtcMidnight(
+    now: Instant = Instant.now(),
+    language: AppLanguage = AppLanguage.ENGLISH,
+): String {
+    val countdown = formatTimeUntilUtcMidnightDuration(now, language)
+    return if (language == AppLanguage.IRISH) {
+        "Athshocrú i gceann $countdown · 00:00 UTC"
+    } else {
+        "Resets in $countdown · 00:00 UTC"
+    }
 }
 
 internal suspend fun LazyListState.animateScrollToCenteredItem(
@@ -2327,12 +2392,16 @@ internal suspend fun LazyListState.animateScrollToCenteredItem(
     animateScrollToItem(index = idx, scrollOffset = scrollOffset)
 }
 
-internal fun formatDurationSec(totalSec: Long): String {
+internal fun formatDurationSec(
+    totalSec: Long,
+    language: AppLanguage = AppLanguage.ENGLISH,
+): String {
     val sec = totalSec.coerceAtLeast(0L)
+    val mUnit = if (language == AppLanguage.IRISH) "n" else "m"
     return if (sec >= 60L) {
         val m = sec / 60L
         val s = sec % 60L
-        if (s == 0L) "${m}m" else "${m}m ${s}s"
+        if (s == 0L) "${m}$mUnit" else "${m}$mUnit ${s}s"
     } else {
         "${sec}s"
     }

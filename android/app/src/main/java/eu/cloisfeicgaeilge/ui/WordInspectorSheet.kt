@@ -206,8 +206,12 @@ internal fun WordInspectorSheetContent(
 ) {
     val colors = CloisTheme.colors
     val context = LocalContext.current
+    val language = LocalAppLanguage.current
+    val res = appResources()
+    val isIrishUi = language == AppLanguage.IRISH
     val dictForm = word.effectiveDictionaryForm
     val showBase = !dictForm.equals(word.surface, ignoreCase = true)
+    val mutationNoteText = formatMutationNote(word, res)
 
     Column(
         modifier = Modifier
@@ -257,7 +261,7 @@ internal fun WordInspectorSheetContent(
                         modifier = Modifier.align(Alignment.CenterVertically),
                     ) {
                         Text(
-                            text = "Base: $dictForm",
+                            text = appString(R.string.word_base_form, dictForm),
                             style = TextStyle(
                                 fontFamily = CloisFonts.RedditMono,
                                 fontSize = 12.sp,
@@ -277,7 +281,7 @@ internal fun WordInspectorSheetContent(
                         modifier = Modifier.align(Alignment.CenterVertically),
                     ) {
                         Text(
-                            text = pos,
+                            text = localizePartOfSpeech(pos, language),
                             style = TextStyle(
                                 fontFamily = CloisFonts.RedHatDisplay,
                                 fontSize = 11.5.sp,
@@ -303,7 +307,7 @@ internal fun WordInspectorSheetContent(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = CloisIcons.Close,
-                        contentDescription = "Close word definition",
+                        contentDescription = appString(R.string.cd_close_word_definition),
                         tint = colors.onSurface,
                         modifier = Modifier.size(18.dp),
                     )
@@ -336,7 +340,7 @@ internal fun WordInspectorSheetContent(
                                 modifier = Modifier.size(15.dp),
                             )
                             Text(
-                                text = "Translating word...",
+                                text = appString(R.string.word_translating),
                                 fontFamily = CloisFonts.RedHatDisplay,
                                 fontSize = 14.5.sp,
                                 color = colors.onSurfaceVariant,
@@ -364,7 +368,8 @@ internal fun WordInspectorSheetContent(
                     }
                     else -> {
                         Text(
-                            text = word.translationError ?: "Tap Teanglann or Foclóir below for full definition",
+                            text = word.translationError?.let { localizeErrorMessage(it, res) }
+                                ?: appString(R.string.word_fallback_hint),
                             fontFamily = CloisFonts.RedHatDisplay,
                             fontSize = 13.5.sp,
                             color = colors.onSurfaceVariant,
@@ -372,7 +377,7 @@ internal fun WordInspectorSheetContent(
                     }
                 }
 
-                word.mutationNote?.let { note ->
+                mutationNoteText?.let { note ->
                     Text(
                         text = note,
                         fontFamily = CloisFonts.RedHatDisplay,
@@ -389,7 +394,11 @@ internal fun WordInspectorSheetContent(
             runCatching {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             }.onFailure {
-                Toast.makeText(context, "No browser app found to open dictionary link", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    res.getString(R.string.toast_no_browser_dictionary),
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
         }
         Row(
@@ -397,18 +406,18 @@ internal fun WordInspectorSheetContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             DictionaryLinkChip(
-                label = "Teanglann",
-                onClick = { openUrl(word.teanglannUrl) },
+                label = appString(R.string.dict_teanglann),
+                onClick = { openUrl(word.teanglannUrl(isIrishUi)) },
                 modifier = Modifier.weight(1f),
             )
             DictionaryLinkChip(
-                label = "Foclóir",
-                onClick = { openUrl(word.focloirUrl) },
+                label = appString(R.string.dict_focloir),
+                onClick = { openUrl(word.focloirUrl(isIrishUi)) },
                 modifier = Modifier.weight(1f),
             )
             DictionaryLinkChip(
-                label = "Grammar",
-                onClick = { openUrl(word.grammarUrl) },
+                label = appString(R.string.dict_grammar),
+                onClick = { openUrl(word.grammarUrl(isIrishUi)) },
                 modifier = Modifier.weight(1f),
             )
         }

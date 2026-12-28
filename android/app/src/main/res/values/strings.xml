@@ -1,18 +1,223 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Brand & Station -->
     <string name="app_name">Clois Feic Gaeilge</string>
     <string name="app_brand_title">Clois Gaeilge, Feic Gaeilge</string>
+    <string name="app_brand_title_nbsp">Clois\u00A0Gaeilge, Feic\u00A0Gaeilge</string>
     <string name="app_brand_subtitle">Hear Irish, See Irish</string>
     <string name="station_name">RTÉ Raidió na Gaeltachta</string>
+    <string name="cd_brand_emblem">Clois Gaeilge, Feic Gaeilge acoustic emblem</string>
+    <string name="cd_celtic_emblem">Acoustic Celtic emblem</string>
+    <string name="cd_listening_emblem">Listening emblem</string>
+
+    <!-- Notifications & Playback Service -->
     <string name="notif_channel_name">Live Radio Playback</string>
     <string name="notif_channel_desc">Keeps live RTÉ Raidió na Gaeltachta audio playing smoothly in the background</string>
+    <string name="notif_subtitle_preroll">Pre-roll ad · Live broadcast starting</string>
+    <string name="notif_subtitle_buffering">Buffering live audio…</string>
+    <string name="notif_subtitle_playing_bg">Playing live · Subtitles pause in background</string>
+    <string name="notif_subtitle_playing_short">Playing live · Subtitles active</string>
     <string name="notif_subtitle_playing">Playing live · Subtitles active in app</string>
     <string name="notif_subtitle_paused">Paused</string>
     <string name="notif_action_play">Play</string>
     <string name="notif_action_pause">Pause</string>
     <string name="notif_action_stop">Stop</string>
+
+    <!-- Header, Idle Stage & Disclaimers -->
     <string name="action_listen_live">Listen Live</string>
     <string name="action_close">Close</string>
+    <string name="action_retry">Retry</string>
+    <string name="tooltip_settings_error">Settings · Feed issue</string>
+    <string name="tooltip_settings_low_quota">Settings · Daily subtitle quota low</string>
+    <string name="tooltip_settings_default">Settings, theme &amp; daily quota</string>
+    <string name="cd_settings_low_quota">Settings (low or exhausted token quota)</string>
+    <string name="cd_open_settings">Open settings</string>
+    <string name="welcome_heading">Fáilte go Raidió na Gaeltachta</string>
+    <string name="cd_station_disclaimer">Station disclaimer</string>
+    <string name="disclaimer_affiliation">Clois Gaeilge, Feic Gaeilge is not affiliated with or endorsed by RTÉ or Raidió na Gaeltachta. Audio streams directly from RTÉ’s public broadcast.</string>
+    <string name="disclaimer_abair">Live Irish transcription is powered by Abair.ie, hosted by Trinity College Dublin. As subtitles are generated automatically from live radio, occasional inaccuracies may occur.</string>
+    <string name="idle_hero_body">Tune in to live Irish radio with real-time Irish subtitles, English translations, and instant word help.</string>
+    <string name="tooltip_listen_live">Stream RTÉ Raidió na Gaeltachta live</string>
+    <string name="attribution_abair">Irish ASR powered by ABAIR · Trinity College Dublin</string>
+    <string name="asr_tooltip_title">Automatic Speech Recognition</string>
+    <string name="asr_tooltip_body">— live Irish speech-to-text transcription.</string>
+
+    <!-- Error Banner & Waking Strip -->
+    <string name="error_audio_interrupted">Audio stream interrupted</string>
+    <string name="error_feed_unavailable">Subtitle feed unavailable</string>
+    <string name="error_feed_retry_hint">Live radio continues; tap Retry to reconnect subtitles.</string>
+    <string name="status_waking_server">Waking subtitle server…</string>
+
+    <!-- Listening State Card -->
+    <string name="listening_headline_error">Earráid sa sruth</string>
+    <string name="listening_headline_ads">Fógraí ar an aer…</string>
+    <string name="listening_headline_waking">Ag dúiseacht an fhreastalaí…</string>
+    <string name="listening_headline_quota_exhausted">Sroicheadh teorainn laethúil na bhfotheideal</string>
+    <string name="listening_headline_listening">Ag éisteacht le Raidió na Gaeltachta…</string>
+    <string name="listening_headline_preparing">Ag ullmhú na bhfotheideal…</string>
+    <string name="listening_headline_connecting">Ag ceangal le Raidió na Gaeltachta…</string>
+    <string name="listening_headline_paused">Ar sos</string>
+    <string name="listening_sub_ad_caching">Transcribing Irish ad for shared cache — subtitles appear shortly and load instantly next time.</string>
+    <string name="listening_sub_ad_quota">Ads on air — broadcast will return shortly.</string>
+    <string name="listening_sub_ad_waking">Ads on air — waking subtitle server from sleep (~10s).</string>
+    <string name="listening_sub_ad_awake">Ads on air — server awake, subtitles ready when broadcast returns.</string>
+    <string name="listening_sub_ad_waiting">Ads on air — subtitles will appear once the broadcast returns.</string>
+    <string name="listening_pill_ad_caching">Transcribing Irish ad…</string>
+    <string name="listening_pill_waking">Waking subtitle server…</string>
+    <string name="listening_pill_awake_waiting">Server awake · Waiting for broadcast</string>
+    <string name="listening_pill_ads_waiting">Ads on air · awaiting broadcast</string>
+    <string name="listening_sub_waking_playing">Waking subtitle server from sleep (~10s) — audio plays live while it starts.</string>
+    <string name="listening_sub_waking_connecting">Connecting to Raidió na Gaeltachta &amp; waking subtitle server (~10s)…</string>
+    <string name="listening_sub_quota_playing">Daily subtitle quota reached. Audio plays live from RTÉ — subtitles resume automatically after Midnight UTC.</string>
+    <string name="listening_sub_skipping_ad">Server awake — skipping RTÉ pre-roll ad before live subtitles.</string>
+    <string name="listening_pill_skipping_ad">Skipping pre-roll ad…</string>
+    <string name="listening_sub_awake_preparing">Server awake — preparing first live subtitles…</string>
+    <string name="listening_pill_awake_preparing">Server awake · Preparing subtitles…</string>
+    <string name="listening_sub_preparing">Listening live — first subtitles will appear shortly.</string>
+    <string name="listening_pill_preparing">Preparing live subtitles…</string>
+    <string name="listening_sub_buffering_quota">Connecting to live audio — daily subtitle quota reached (resets Midnight UTC).</string>
+    <string name="listening_pill_awake_connecting">Server awake · Connecting…</string>
+    <string name="listening_pill_connecting">Connecting to stream…</string>
+    <string name="listening_sub_buffering">Connecting to Raidió na Gaeltachta — subtitles will appear shortly.</string>
+    <string name="listening_sub_paused">Tap Play below to resume live Irish radio.</string>
+    <string name="countdown_resets_in">Resets in %1$s · 00:00 UTC</string>
+
+    <!-- Transcript Cards -->
+    <string name="badge_ad">Fógra · Ad</string>
+    <string name="hint_double_tap_replay">Double-tap to replay</string>
+    <string name="hint_tap_any_word">Tap any word</string>
+    <string name="hint_replay_line">Replay line</string>
+    <string name="label_music">Ceol / Music</string>
+    <string name="label_spoken_english">Spoken English</string>
+    <string name="cd_music_harp">Celtic harp and Atlantic soundwaves illustration</string>
+    <string name="music_break_headline">Fotheidil ar sos</string>
+    <string name="music_break_body">Subtitles paused while music plays. Speech transcription resumes automatically when the presenter returns.</string>
+    <string name="gap_audio_missed_ga">Fágadh ar lár · %1$s</string>
+    <string name="gap_subtitles_paused_ga">Fotheidil ar sos · %1$s</string>
+    <string name="gap_audio_missed_sub">Audio missed while paused (%1$s)</string>
+    <string name="gap_subtitles_paused_sub">Subtitles paused (%1$s)</string>
+    <string name="quota_card_eyebrow">DAILY SUBTITLE LIMIT REACHED</string>
+    <string name="quota_card_headline">Sroicheadh teorainn laethúil na bhfotheideal</string>
+    <string name="quota_card_body">Today’s ABAIR transcription quota is used up. Live radio audio continues uninterrupted — subtitles will resume automatically after Midnight UTC.</string>
+
+    <!-- Transport Dock -->
+    <string name="tooltip_pause_broadcast">Pause broadcast</string>
+    <string name="tooltip_resume_live_radio">Resume live radio</string>
+    <string name="cd_pause_broadcast">Pause broadcast</string>
+    <string name="cd_resume_broadcast">Resume broadcast</string>
+    <string name="tooltip_rewind_10">Rewind 10 seconds</string>
+    <string name="cd_rewind_10">Rewind 10 seconds</string>
+    <string name="tooltip_stop_clear">Stop and clear session</string>
+    <string name="cd_stop_stream">Stop stream</string>
+    <string name="cd_scrubber">Live radio time-shift scrubber</string>
+    <string name="state_live_edge">Live edge</string>
+    <string name="state_seconds_behind_live">%1$d seconds behind live</string>
+    <string name="tooltip_jump_live">Jump back to live broadcast</string>
+    <string name="tooltip_at_live_edge">Playing at live edge</string>
+    <string name="action_go_live">Go Live</string>
+    <string name="status_live">Live</string>
+    <string name="tooltip_playback_speed">Playback speed · Tap to cycle</string>
+    <string name="tooltip_hide_en_panel">Hide English panel (or swipe right)</string>
+    <string name="tooltip_show_en_panel">Show English panel (or swipe left)</string>
+    <string name="cd_hide_en_translation">Hide English translation</string>
+    <string name="cd_show_en_translation">Show English translation</string>
+    <string name="state_on">On</string>
+    <string name="state_off">Off</string>
+    <string name="label_english_short">EN</string>
+    <string name="label_english_full">English</string>
+
+    <!-- Word Inspector -->
+    <string name="word_base_form">Base: %1$s</string>
+    <string name="cd_close_word_definition">Close word definition</string>
+    <string name="word_translating">Translating word…</string>
+    <string name="word_fallback_hint">Tap Teanglann or Foclóir below for full definition</string>
+    <string name="word_err_quota_reached">Daily quota reached — tap Teanglann or Foclóir below</string>
+    <string name="word_err_unavailable">Translation unavailable — tap Teanglann or Foclóir below</string>
+    <string name="mutation_hyphen_prefix">Prefix \"%1$s\" removed -&gt; root \"%2$s\"</string>
+    <string name="mutation_d_apostrophe">Past/conditional \"d\'\" removed -&gt; root \"%1$s\"</string>
+    <string name="mutation_uru">Urú (eclipsis) -&gt; root \"%1$s\"</string>
+    <string name="mutation_seimhiu">Séimhiú (lenition) -&gt; root \"%1$s\"</string>
+    <string name="dict_teanglann">Teanglann</string>
+    <string name="dict_focloir">Foclóir</string>
+    <string name="dict_grammar">Grammar</string>
+    <string name="toast_no_browser_dictionary">No browser app found to open dictionary link</string>
+
+    <!-- Settings -->
     <string name="settings_title">Settings</string>
+    <string name="cd_close_settings">Close settings</string>
     <string name="licenses_title">Licenses</string>
+    <string name="licenses_fallback">Licensed under Apache License 2.0.</string>
+    <string name="settings_en_subtitles_title">English subtitles</string>
+    <string name="settings_en_subtitles_show_desc">Show English translations below each Irish line</string>
+    <string name="settings_en_subtitles_blur_desc">Blur English lines — tap any line to peek</string>
+    <string name="settings_en_subtitles_hide_desc">Hide English lines for full Irish immersion</string>
+    <string name="option_show">Show</string>
+    <string name="option_blur">Blur</string>
+    <string name="option_hide">Hide</string>
+    <string name="settings_language_title">App language</string>
+    <string name="settings_language_en_desc">Show menus and controls in English</string>
+    <string name="settings_language_ga_desc">Show menus and controls in Irish</string>
+    <string name="option_lang_english">English</string>
+    <string name="option_lang_irish">Gaeilge</string>
+    <string name="settings_theme_title">Theme</string>
+    <string name="settings_theme_desc">Aran Linen daylight or Gaeltacht Night</string>
+    <string name="option_theme_light">Light</string>
+    <string name="option_theme_dark">Dark</string>
+    <string name="option_theme_system">System</string>
+    <string name="settings_word_highlight_title">Word highlighting</string>
+    <string name="settings_word_highlight_on">Highlight each Irish word as it is spoken</string>
+    <string name="settings_word_highlight_off">Off — read lines without word highlights</string>
+    <string name="settings_waveforms_title">Animate audio waves</string>
+    <string name="settings_waveforms_on">Animate speech &amp; music waves on cards</string>
+    <string name="settings_waveforms_off">Static — keep card waveforms still</string>
+    <string name="settings_hints_title">Gesture hints</string>
+    <string name="settings_hints_on">Show card tap &amp; replay hints</string>
+    <string name="settings_hints_off">Hidden — toggle on to show card hints</string>
+    <string name="settings_licenses_title">Open Source Licenses</string>
+    <string name="settings_licenses_subtitle">v%1$s · Apache 2.0 &amp; OFL fonts</string>
+    <string name="cd_open_source_licenses">Open source licenses</string>
+    <string name="settings_privacy_title">Privacy Policy</string>
+    <string name="cd_open_privacy_policy">Open privacy policy in browser</string>
+    <string name="toast_no_browser_privacy">No browser app found to open privacy policy</string>
+    <string name="settings_advanced_title">Advanced &amp; developer</string>
+    <string name="settings_advanced_subtitle">ABAIR quota &amp; build info</string>
+    <string name="cd_collapse_advanced">Collapse advanced settings</string>
+    <string name="cd_expand_advanced">Expand advanced settings</string>
+    <string name="settings_abair_quota_header">ABAIR API v4 (%1$s) · %2$s</string>
+    <string name="settings_abair_quota_title_default">ABAIR API v4 Daily Quota</string>
+    <string name="tooltip_quota_resets_midnight">Quota resets at Midnight UTC</string>
+    <string name="tooltip_refresh_quota">Refresh daily quota</string>
+    <string name="cd_refresh_quota">Refresh ABAIR quota</string>
+    <string name="settings_quota_used">Used: %1$s</string>
+    <string name="settings_quota_left">Left: %1$s (%2$d%% · ~%3$dm)</string>
+    <string name="settings_quota_cap">Daily cap: %1$s tokens (resets Midnight UTC)</string>
+    <string name="settings_quota_checking">Checking ABAIR token balance…</string>
+    <string name="settings_build_info_title">Build info</string>
+    <string name="settings_build_app">App</string>
+    <string name="settings_build_server">Server</string>
+    <string name="settings_build_publisher">Publisher</string>
+    <string name="settings_server_checking">Checking…</string>
+    <string name="settings_server_older_build">Older build (no ID)</string>
+    <string name="settings_server_asleep">Server asleep</string>
+    <string name="settings_server_not_connected">Not connected</string>
+    <string name="quota_status_active">active</string>
+    <string name="quota_status_ok">ok</string>
+    <string name="quota_status_exhausted">exhausted</string>
+
+    <!-- Errors & Status -->
+    <string name="err_no_internet">No internet connection</string>
+    <string name="err_no_https_server">No HTTPS subtitle server configured for this build</string>
+    <string name="err_unauthorized">Unauthorized (check App Secret)</string>
+    <string name="err_unable_fetch_subtitles">Unable to fetch subtitles</string>
+    <string name="err_subtitle_feed_http">Subtitle feed HTTP %1$s</string>
+    <string name="err_subtitle_feed_non_json">Subtitle feed returned non-JSON response</string>
+    <string name="err_word_lookup_http">Word lookup HTTP %1$s</string>
+    <string name="err_word_lookup_failed">Word lookup failed</string>
+    <string name="err_abair_status_http">ABAIR status HTTP %1$s</string>
+    <string name="err_quota_check_failed">Quota check failed</string>
+    <string name="err_quota_limit_asleep">Daily limit reached — server stays asleep until Midnight UTC</string>
+    <string name="err_quota_updates_on_start">Quota updates once live subtitles start</string>
+    <string name="err_hls_playback">HLS playback error</string>
+    <string name="err_spend_cap_delayed">Translation spend cap reached — subtitles delayed</string>
+    <string name="err_rate_limit_delayed">Translation rate limit reached — subtitles delayed</string>
 </resources>

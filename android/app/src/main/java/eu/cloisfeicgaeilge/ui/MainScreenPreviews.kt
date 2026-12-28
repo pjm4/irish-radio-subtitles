@@ -155,31 +155,34 @@ private fun PreviewHost(
     initialLandscapeTranslationOpen: Boolean? = null,
 ) {
     CloisFeicGaeilgeTheme(themeMode = themeMode) {
-        MainScreenContent(
-            state = state,
-            showSettings = false,
-            onOpenSettings = {},
-            onDismissSettings = {},
-            onTogglePlay = {},
-            onStop = {},
-            onBack10 = {},
-            onScrubBehindSec = {},
-            onJumpLive = {},
-            onCycleSpeed = {},
-            onSelectEnglishMode = {},
-            onSelectThemeMode = {},
-            onCardTap = {},
-            onCardDoubleTap = {},
-            onWordClick = { _, _ -> },
-            onPhraseNoteClick = { _, _ -> },
-            onDismissInspector = {},
-            onRetryFeed = {},
-            onToggleWordHighlighting = {},
-            onToggleAnimateWaveforms = {},
-            onToggleCoachHints = {},
-            onRefreshQuota = {},
-            initialLandscapeTranslationOpen = initialLandscapeTranslationOpen,
-        )
+        ProvideAppLanguage(language = state.appLanguage) {
+            MainScreenContent(
+                state = state,
+                showSettings = false,
+                onOpenSettings = {},
+                onDismissSettings = {},
+                onTogglePlay = {},
+                onStop = {},
+                onBack10 = {},
+                onScrubBehindSec = {},
+                onJumpLive = {},
+                onCycleSpeed = {},
+                onSelectEnglishMode = {},
+                onSelectAppLanguage = {},
+                onSelectThemeMode = {},
+                onCardTap = {},
+                onCardDoubleTap = {},
+                onWordClick = { _, _ -> },
+                onPhraseNoteClick = { _, _ -> },
+                onDismissInspector = {},
+                onRetryFeed = {},
+                onToggleWordHighlighting = {},
+                onToggleAnimateWaveforms = {},
+                onToggleCoachHints = {},
+                onRefreshQuota = {},
+                initialLandscapeTranslationOpen = initialLandscapeTranslationOpen,
+            )
+        }
     }
 }
 
@@ -303,28 +306,66 @@ fun PreviewBehindLiveErrorLight() {
 @Composable
 fun PreviewSettingsLight() {
     CloisFeicGaeilgeTheme(themeMode = AppThemeMode.LIGHT) {
-        Surface(color = CloisTheme.colors.elevatedCard) {
-            SettingsSheetContent(
-                abairQuota = AbairQuota(spent = 12_920L, cap = 100_000L, left = 87_080L, leftMinutesEst = 22),
-                abairQuotaLoading = false,
-                abairQuotaError = null,
-                englishMode = EnglishDisplayMode.SHOW,
-                onSelectEnglishMode = {},
-                themeMode = AppThemeMode.SYSTEM,
-                onSelectThemeMode = {},
-                appBuild = "20261213.2245Z-dev",
-                serverBuild = "20261211.2356Z-c29a2b3",
-                publisherBuild = null,
-                hasContactedServer = true,
-                wordHighlightingEnabled = true,
-                onToggleWordHighlighting = {},
-                animateWaveforms = true,
-                onToggleAnimateWaveforms = {},
-                coachHintsEnabled = true,
-                onToggleCoachHints = {},
-                onRefreshQuota = {},
-                onDismiss = {},
-            )
+        ProvideAppLanguage(language = AppLanguage.ENGLISH) {
+            Surface(color = CloisTheme.colors.elevatedCard) {
+                SettingsSheetContent(
+                    abairQuota = AbairQuota(spent = 12_920L, cap = 100_000L, left = 87_080L, leftMinutesEst = 22),
+                    abairQuotaLoading = false,
+                    abairQuotaError = null,
+                    englishMode = EnglishDisplayMode.SHOW,
+                    onSelectEnglishMode = {},
+                    appLanguage = AppLanguage.ENGLISH,
+                    onSelectAppLanguage = {},
+                    themeMode = AppThemeMode.SYSTEM,
+                    onSelectThemeMode = {},
+                    appBuild = "20261213.2245Z-dev",
+                    serverBuild = "20261211.2356Z-c29a2b3",
+                    publisherBuild = null,
+                    hasContactedServer = true,
+                    wordHighlightingEnabled = true,
+                    onToggleWordHighlighting = {},
+                    animateWaveforms = true,
+                    onToggleAnimateWaveforms = {},
+                    coachHintsEnabled = true,
+                    onToggleCoachHints = {},
+                    onRefreshQuota = {},
+                    onDismiss = {},
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "Settings Sheet (Gaeilge) — Aran Linen", widthDp = 390, heightDp = 880, showBackground = true, locale = "ga")
+@Composable
+fun PreviewSettingsIrishLight() {
+    CloisFeicGaeilgeTheme(themeMode = AppThemeMode.LIGHT) {
+        ProvideAppLanguage(language = AppLanguage.IRISH) {
+            Surface(color = CloisTheme.colors.elevatedCard) {
+                SettingsSheetContent(
+                    abairQuota = AbairQuota(spent = 12_920L, cap = 100_000L, left = 87_080L, leftMinutesEst = 22),
+                    abairQuotaLoading = false,
+                    abairQuotaError = null,
+                    englishMode = EnglishDisplayMode.SHOW,
+                    onSelectEnglishMode = {},
+                    appLanguage = AppLanguage.IRISH,
+                    onSelectAppLanguage = {},
+                    themeMode = AppThemeMode.SYSTEM,
+                    onSelectThemeMode = {},
+                    appBuild = "20261213.2245Z-dev",
+                    serverBuild = "20261211.2356Z-c29a2b3",
+                    publisherBuild = null,
+                    hasContactedServer = true,
+                    wordHighlightingEnabled = true,
+                    onToggleWordHighlighting = {},
+                    animateWaveforms = true,
+                    onToggleAnimateWaveforms = {},
+                    coachHintsEnabled = true,
+                    onToggleCoachHints = {},
+                    onRefreshQuota = {},
+                    onDismiss = {},
+                )
+            }
         }
     }
 }

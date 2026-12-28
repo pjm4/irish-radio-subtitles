@@ -668,7 +668,7 @@ private fun EditorialSubtitleCard(
                             border = BorderStroke(1.dp, colors.idiomChipBorder),
                         ) {
                             Text(
-                                text = "Fógra · Ad",
+                                text = appString(R.string.badge_ad),
                                 fontFamily = CloisFonts.RedHatDisplay,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
@@ -682,9 +682,9 @@ private fun EditorialSubtitleCard(
                 if (gestureHintsEnabled && !isLandscape) {
                     if (isActive) {
                         val activeHint = if (card.primarySegment.id > 0 && card.primarySegment.id % 4 == 0) {
-                            "Double-tap to replay"
+                            appString(R.string.hint_double_tap_replay)
                         } else {
-                            "Tap any word"
+                            appString(R.string.hint_tap_any_word)
                         }
                         Text(
                             text = activeHint,
@@ -705,7 +705,7 @@ private fun EditorialSubtitleCard(
                                 modifier = Modifier.size(14.dp),
                             )
                             Text(
-                                text = "Replay line",
+                                text = appString(R.string.hint_replay_line),
                                 fontFamily = CloisFonts.RedHatDisplay,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
@@ -1267,7 +1267,10 @@ private fun MusicBreakEditorialCard(
 ) {
     val colors = CloisTheme.colors
     val isEnglish = card.primarySegment.ga.contains("Spoken English", ignoreCase = true)
-    val musicLabel = if (isEnglish) "Spoken English" else "Ceol / Music"
+    val musicLabel = if (isEnglish) appString(R.string.label_spoken_english) else appString(R.string.label_music)
+    val harpDesc = appString(R.string.cd_music_harp)
+    val breakHeadline = appString(R.string.music_break_headline)
+    val breakBody = appString(R.string.music_break_body)
 
     if (showExpandedArtwork && !isEnglish) {
         Surface(
@@ -1294,7 +1297,7 @@ private fun MusicBreakEditorialCard(
                 ) {
                     Image(
                         painter = painterResource(id = musicHarpRes()),
-                        contentDescription = "Celtic harp and Atlantic soundwaves illustration",
+                        contentDescription = harpDesc,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .width(204.dp)
@@ -1339,7 +1342,7 @@ private fun MusicBreakEditorialCard(
                             )
                         }
                         Text(
-                            text = "Fotheidil ar sos",
+                            text = breakHeadline,
                             fontFamily = CloisFonts.Newsreader,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Medium,
@@ -1347,7 +1350,7 @@ private fun MusicBreakEditorialCard(
                             color = colors.onSurface,
                         )
                         Text(
-                            text = "Subtitles paused while music plays. Speech transcription resumes automatically when the presenter returns.",
+                            text = breakBody,
                             fontFamily = CloisFonts.RedHatDisplay,
                             fontSize = 13.5.sp,
                             lineHeight = 19.5.sp,
@@ -1359,7 +1362,7 @@ private fun MusicBreakEditorialCard(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Image(
                         painter = painterResource(id = musicHarpRes()),
-                        contentDescription = "Celtic harp and Atlantic soundwaves illustration",
+                        contentDescription = harpDesc,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1404,7 +1407,7 @@ private fun MusicBreakEditorialCard(
                             )
                         }
                         Text(
-                            text = "Fotheidil ar sos",
+                            text = breakHeadline,
                             fontFamily = CloisFonts.Newsreader,
                             fontSize = 23.sp,
                             fontWeight = FontWeight.Medium,
@@ -1412,7 +1415,7 @@ private fun MusicBreakEditorialCard(
                             color = colors.onSurface,
                         )
                         Text(
-                            text = "Subtitles paused while music plays. Speech transcription resumes automatically when the presenter returns.",
+                            text = breakBody,
                             fontFamily = CloisFonts.RedHatDisplay,
                             fontSize = 14.sp,
                             lineHeight = 20.5.sp,
@@ -1494,8 +1497,13 @@ private fun MissedAudioEditorialCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = CloisTheme.colors
+    val language = LocalAppLanguage.current
     val gapSec = ((card.endUtcMs - card.startUtcMs) / 1000L).coerceAtLeast(1L)
-    val durLabel = formatDurationSec(gapSec)
+    val durLabel = formatDurationSec(gapSec, language)
+    val showSubline = when (language) {
+        AppLanguage.ENGLISH -> showEnglish
+        AppLanguage.IRISH -> card.isAudioMissedGap
+    }
     Surface(
         color = colors.surfaceContainerLow,
         shape = RoundedCornerShape(18.dp),
@@ -1520,9 +1528,9 @@ private fun MissedAudioEditorialCard(
                 )
                 Text(
                     text = if (card.isAudioMissedGap) {
-                        "Fágadh ar lár · $durLabel"
+                        appString(R.string.gap_audio_missed_ga, durLabel)
                     } else {
-                        "Fotheidil ar sos · $durLabel"
+                        appString(R.string.gap_subtitles_paused_ga, durLabel)
                     },
                     fontFamily = CloisFonts.Newsreader,
                     fontSize = 14.5.sp,
@@ -1530,12 +1538,12 @@ private fun MissedAudioEditorialCard(
                     color = colors.onSurfaceVariant,
                 )
             }
-            if (showEnglish) {
+            if (showSubline) {
                 Text(
                     text = if (card.isAudioMissedGap) {
-                        "Audio missed while paused ($durLabel)"
+                        appString(R.string.gap_audio_missed_sub, durLabel)
                     } else {
-                        "Subtitles paused ($durLabel)"
+                        appString(R.string.gap_subtitles_paused_sub, durLabel)
                     },
                     fontFamily = CloisFonts.RedHatDisplay,
                     fontSize = 12.sp,
@@ -1572,7 +1580,7 @@ private fun QuotaExhaustedCard(
                         .background(colors.secondary),
                 )
                 Text(
-                    text = "DAILY SUBTITLE LIMIT REACHED",
+                    text = appString(R.string.quota_card_eyebrow),
                     fontFamily = CloisFonts.RedHatDisplay,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -1581,7 +1589,7 @@ private fun QuotaExhaustedCard(
                 )
             }
             Text(
-                text = "Sroicheadh teorainn laethúil na bhfotheideal",
+                text = appString(R.string.quota_card_headline),
                 fontFamily = CloisFonts.Newsreader,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Medium,
@@ -1589,7 +1597,7 @@ private fun QuotaExhaustedCard(
                 color = colors.onSurface,
             )
             Text(
-                text = "Today's ABAIR transcription quota is used up. Live radio audio continues uninterrupted — subtitles will resume automatically after Midnight UTC.",
+                text = appString(R.string.quota_card_body),
                 fontFamily = CloisFonts.RedHatDisplay,
                 fontSize = 13.5.sp,
                 lineHeight = 19.5.sp,

@@ -12,6 +12,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.ViewModelProvider
 import eu.cloisfeicgaeilge.ui.MainScreen
+import eu.cloisfeicgaeilge.ui.ProvideAppLanguage
 import eu.cloisfeicgaeilge.ui.RadioViewModel
 import eu.cloisfeicgaeilge.ui.theme.AppThemeMode
 import eu.cloisfeicgaeilge.ui.theme.CloisFeicGaeilgeTheme
@@ -42,7 +43,9 @@ class MainActivity : ComponentActivity() {
                 )
             }
             CloisFeicGaeilgeTheme(themeMode = state.themeMode) {
-                MainScreen(viewModel = radioViewModel)
+                ProvideAppLanguage(language = state.appLanguage) {
+                    MainScreen(viewModel = radioViewModel)
+                }
             }
         }
     }

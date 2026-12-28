@@ -198,6 +198,7 @@ internal fun FloatingTransportDock(
     modifier: Modifier = Modifier,
 ) {
     val colors = CloisTheme.colors
+    val language = LocalAppLanguage.current
     val p = state.player
 
     val isAtLiveEdge = p.isLiveStreamActive && !p.isBehindLive
@@ -236,11 +237,26 @@ internal fun FloatingTransportDock(
     val isBehindForDock = showGoLive || (isDraggingScrubber && dragBehindSec > 1)
 
     val leftWindowLabel = when {
-        isDraggingScrubber && dragBehindSec > 0 -> "-${formatDurationSec(dragBehindSec.toLong())}"
-        availableWindowSec >= 120 -> "-2m"
+        isDraggingScrubber && dragBehindSec > 0 -> "-${formatDurationSec(dragBehindSec.toLong(), language)}"
+        availableWindowSec >= 120 -> if (language == AppLanguage.IRISH) "-2n" else "-2m"
         availableWindowSec == 0 -> "0s"
         else -> "-${availableWindowSec}s"
     }
+    val pauseTooltip = if (p.isPlaying) appString(R.string.tooltip_pause_broadcast) else appString(R.string.tooltip_resume_live_radio)
+    val pauseCd = if (p.isPlaying) appString(R.string.cd_pause_broadcast) else appString(R.string.cd_resume_broadcast)
+    val rewind10Tooltip = appString(R.string.tooltip_rewind_10)
+    val rewind10Cd = appString(R.string.cd_rewind_10)
+    val stopTooltip = appString(R.string.tooltip_stop_clear)
+    val stopCd = appString(R.string.cd_stop_stream)
+    val scrubberCd = appString(R.string.cd_scrubber)
+    val scrubberStateDesc = if (displayedBehindSec <= 1) {
+        appString(R.string.state_live_edge)
+    } else {
+        appString(R.string.state_seconds_behind_live, displayedBehindSec)
+    }
+    val liveTooltip = if (isBehindForDock) appString(R.string.tooltip_jump_live) else appString(R.string.tooltip_at_live_edge)
+    val liveLabel = if (isBehindForDock) appString(R.string.action_go_live) else appString(R.string.status_live)
+    val speedTooltip = appString(R.string.tooltip_playback_speed)
     val activeScrubColor = if (!canScrub) {
         colors.outlineVariant
     } else if (isBehindForDock) {
@@ -316,7 +332,7 @@ internal fun FloatingTransportDock(
             ) {
                 // Primary transport controls
                 LongHoldTooltip(
-                    text = if (p.isPlaying) "Pause broadcast" else "Resume live radio",
+                    text = pauseTooltip,
                 ) {
                     FilledIconButton(
                         onClick = onTogglePlay,
@@ -336,14 +352,14 @@ internal fun FloatingTransportDock(
                         } else {
                             Icon(
                                 imageVector = if (p.isPlaying) CloisIcons.Pause else CloisIcons.PlayArrow,
-                                contentDescription = if (p.isPlaying) "Pause broadcast" else "Resume broadcast",
+                                contentDescription = pauseCd,
                                 modifier = Modifier.size(21.dp),
                             )
                         }
                     }
                 }
 
-                LongHoldTooltip(text = "Rewind 10 seconds") {
+                LongHoldTooltip(text = rewind10Tooltip) {
                     Surface(
                         color = if (colors.isDark) colors.surfaceContainer else colors.surfaceContainerLow,
                         shape = CircleShape,
@@ -357,7 +373,7 @@ internal fun FloatingTransportDock(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = CloisIcons.Replay10,
-                                contentDescription = "Rewind 10 seconds",
+                                contentDescription = rewind10Cd,
                                 tint = colors.onSurface,
                                 modifier = Modifier.size(19.dp),
                             )
@@ -365,7 +381,7 @@ internal fun FloatingTransportDock(
                     }
                 }
 
-                LongHoldTooltip(text = "Stop and clear session") {
+                LongHoldTooltip(text = stopTooltip) {
                     Surface(
                         color = if (colors.isDark) colors.surfaceContainer else colors.surfaceContainerLow,
                         shape = CircleShape,
@@ -378,7 +394,7 @@ internal fun FloatingTransportDock(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = CloisIcons.Stop,
-                                contentDescription = "Stop stream",
+                                contentDescription = stopCd,
                                 tint = colors.secondary,
                                 modifier = Modifier.size(19.dp),
                             )
@@ -465,16 +481,12 @@ internal fun FloatingTransportDock(
                             .weight(1f)
                             .heightIn(min = 44.dp)
                             .semantics {
-                                contentDescription = "Live radio time-shift scrubber"
-                                stateDescription = if (displayedBehindSec <= 1) {
-                                    "Live edge"
-                                } else {
-                                    "$displayedBehindSec seconds behind live"
-                                }
+                                contentDescription = scrubberCd
+                                stateDescription = scrubberStateDesc
                             },
                     )
                     LongHoldTooltip(
-                        text = if (isBehindForDock) "Jump back to live broadcast" else "Playing at live edge",
+                        text = liveTooltip,
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
@@ -498,7 +510,7 @@ internal fun FloatingTransportDock(
                                             .background(livePillText),
                                     )
                                     Text(
-                                        text = if (isBehindForDock) "Go Live" else "Live",
+                                        text = liveLabel,
                                         fontFamily = CloisFonts.RedHatDisplay,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -521,7 +533,7 @@ internal fun FloatingTransportDock(
                 )
 
                 // Speed chip
-                LongHoldTooltip(text = "Playback speed · Tap to cycle") {
+                LongHoldTooltip(text = speedTooltip) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -555,12 +567,28 @@ internal fun FloatingTransportDock(
 
                 // Integrated English side-panel toggle pill
                 if (onToggleLandscapeTranslation != null) {
+                    val enToggleTooltip = if (landscapeTranslationOpen) {
+                        appString(R.string.tooltip_hide_en_panel)
+                    } else {
+                        appString(R.string.tooltip_show_en_panel)
+                    }
+                    val enToggleCd = if (landscapeTranslationOpen) {
+                        appString(R.string.cd_hide_en_translation)
+                    } else {
+                        appString(R.string.cd_show_en_translation)
+                    }
+                    val enToggleState = if (landscapeTranslationOpen) {
+                        appString(R.string.state_on)
+                    } else {
+                        appString(R.string.state_off)
+                    }
+                    val enPillLabel = if (compactLabel) {
+                        appString(R.string.label_english_short)
+                    } else {
+                        appString(R.string.label_english_full)
+                    }
                     LongHoldTooltip(
-                        text = if (landscapeTranslationOpen) {
-                            "Hide English panel (or swipe right)"
-                        } else {
-                            "Show English panel (or swipe left)"
-                        },
+                        text = enToggleTooltip,
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
@@ -572,12 +600,8 @@ internal fun FloatingTransportDock(
                                     onClick = onToggleLandscapeTranslation,
                                 )
                                 .semantics {
-                                    contentDescription = if (landscapeTranslationOpen) {
-                                        "Hide English translation"
-                                    } else {
-                                        "Show English translation"
-                                    }
-                                    stateDescription = if (landscapeTranslationOpen) "On" else "Off"
+                                    contentDescription = enToggleCd
+                                    stateDescription = enToggleState
                                 },
                         ) {
                             Surface(
@@ -601,7 +625,7 @@ internal fun FloatingTransportDock(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Text(
-                                        text = if (compactLabel) "EN" else "English",
+                                        text = enPillLabel,
                                         fontFamily = CloisFonts.RedHatDisplay,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -703,16 +727,12 @@ internal fun FloatingTransportDock(
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .semantics {
-                                contentDescription = "Live radio time-shift scrubber"
-                                stateDescription = if (displayedBehindSec <= 1) {
-                                    "Live edge"
-                                } else {
-                                    "$displayedBehindSec seconds behind live"
-                                }
+                                contentDescription = scrubberCd
+                                stateDescription = scrubberStateDesc
                             },
                     )
                     LongHoldTooltip(
-                        text = if (isBehindForDock) "Jump back to live broadcast" else "Playing at live edge",
+                        text = liveTooltip,
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
@@ -736,7 +756,7 @@ internal fun FloatingTransportDock(
                                             .background(livePillText),
                                     )
                                     Text(
-                                        text = if (isBehindForDock) "Go Live" else "Live",
+                                        text = liveLabel,
                                         fontFamily = CloisFonts.RedHatDisplay,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -763,7 +783,7 @@ internal fun FloatingTransportDock(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         LongHoldTooltip(
-                            text = if (p.isPlaying) "Pause broadcast" else "Resume live radio",
+                            text = pauseTooltip,
                         ) {
                             FilledIconButton(
                                 onClick = onTogglePlay,
@@ -783,14 +803,14 @@ internal fun FloatingTransportDock(
                                 } else {
                                     Icon(
                                         imageVector = if (p.isPlaying) CloisIcons.Pause else CloisIcons.PlayArrow,
-                                        contentDescription = if (p.isPlaying) "Pause broadcast" else "Resume broadcast",
+                                        contentDescription = pauseCd,
                                         modifier = Modifier.size(22.dp),
                                     )
                                 }
                             }
                         }
 
-                        LongHoldTooltip(text = "Rewind 10 seconds") {
+                        LongHoldTooltip(text = rewind10Tooltip) {
                             Surface(
                                 color = if (colors.isDark) colors.surfaceContainer else colors.surfaceContainerLow,
                                 shape = CircleShape,
@@ -804,7 +824,7 @@ internal fun FloatingTransportDock(
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = CloisIcons.Replay10,
-                                        contentDescription = "Rewind 10 seconds",
+                                        contentDescription = rewind10Cd,
                                         tint = colors.onSurface,
                                         modifier = Modifier.size(20.dp),
                                     )
@@ -812,7 +832,7 @@ internal fun FloatingTransportDock(
                             }
                         }
 
-                        LongHoldTooltip(text = "Stop and clear session") {
+                        LongHoldTooltip(text = stopTooltip) {
                             Surface(
                                 color = if (colors.isDark) colors.surfaceContainer else colors.surfaceContainerLow,
                                 shape = CircleShape,
@@ -825,7 +845,7 @@ internal fun FloatingTransportDock(
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = CloisIcons.Stop,
-                                        contentDescription = "Stop stream",
+                                        contentDescription = stopCd,
                                         tint = colors.secondary,
                                         modifier = Modifier.size(20.dp),
                                     )
@@ -834,7 +854,7 @@ internal fun FloatingTransportDock(
                         }
                     }
 
-                    LongHoldTooltip(text = "Playback speed · Tap to cycle") {
+                    LongHoldTooltip(text = speedTooltip) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier

@@ -2,6 +2,13 @@ package eu.cloisfeicgaeilge.data
 
 import java.net.URLEncoder
 
+enum class MutationKind {
+    HYPHEN_PREFIX,
+    D_APOSTROPHE,
+    URU,
+    SEIMHIU,
+}
+
 data class InspectedWord(
     val surface: String,
     val lookupRoot: String,
@@ -14,6 +21,8 @@ data class InspectedWord(
     val usageNote: String? = null,
     val isLoadingTranslation: Boolean = false,
     val translationError: String? = null,
+    val mutationKind: MutationKind? = null,
+    val mutationPrefix: String? = null,
 ) {
     val effectiveDictionaryForm: String
         get() = lemma?.takeIf { it.isNotBlank() } ?: lookupRoot
@@ -21,9 +30,24 @@ data class InspectedWord(
     private val encodedRoot: String
         get() = URLEncoder.encode(effectiveDictionaryForm, "UTF-8").replace("+", "%20")
 
-    val teanglannUrl: String get() = "https://www.teanglann.ie/en/fgb/$encodedRoot"
-    val grammarUrl: String get() = "https://www.teanglann.ie/en/gram/$encodedRoot"
-    val focloirUrl: String get() = "https://www.focloir.ie/en/dictionary/ei/$encodedRoot"
+    val teanglannUrl: String get() = teanglannUrl(isIrish = false)
+    val grammarUrl: String get() = grammarUrl(isIrish = false)
+    val focloirUrl: String get() = focloirUrl(isIrish = false)
+
+    fun teanglannUrl(isIrish: Boolean): String {
+        val lang = if (isIrish) "ga" else "en"
+        return "https://www.teanglann.ie/$lang/fgb/$encodedRoot"
+    }
+
+    fun grammarUrl(isIrish: Boolean): String {
+        val lang = if (isIrish) "ga" else "en"
+        return "https://www.teanglann.ie/$lang/gram/$encodedRoot"
+    }
+
+    fun focloirUrl(isIrish: Boolean): String {
+        val lang = if (isIrish) "ga" else "en"
+        return "https://www.focloir.ie/$lang/dictionary/ei/$encodedRoot"
+    }
 }
 
 object IrishMutationHelper {
@@ -52,13 +76,16 @@ object IrishMutationHelper {
         if (cleaned.isBlank()) return null
 
         if (HYPHEN_PREFIX_RE.containsMatchIn(cleaned) && cleaned.length > 2) {
+            val prefix = cleaned.substring(0, 2)
             val root = cleaned.substring(2)
             return InspectedWord(
                 surface = cleaned,
                 lookupRoot = root,
-                mutationNote = "Prefix \"${cleaned.substring(0, 2)}\" removed -> root \"$root\"",
+                mutationNote = "Prefix \"$prefix\" removed -> root \"$root\"",
                 contextSentence = contextSentence,
                 contextEnglish = contextEnglish,
+                mutationKind = MutationKind.HYPHEN_PREFIX,
+                mutationPrefix = prefix,
             )
         }
 
@@ -70,6 +97,7 @@ object IrishMutationHelper {
                 mutationNote = "Past/conditional \"d'\" removed -> root \"$root\"",
                 contextSentence = contextSentence,
                 contextEnglish = contextEnglish,
+                mutationKind = MutationKind.D_APOSTROPHE,
             )
         }
 
@@ -85,6 +113,7 @@ object IrishMutationHelper {
                         mutationNote = "Urú (eclipsis) -> root \"$root\"",
                         contextSentence = contextSentence,
                         contextEnglish = contextEnglish,
+                        mutationKind = MutationKind.URU,
                     )
                 }
             }
@@ -98,6 +127,7 @@ object IrishMutationHelper {
                 mutationNote = "Séimhiú (lenition) -> root \"$root\"",
                 contextSentence = contextSentence,
                 contextEnglish = contextEnglish,
+                mutationKind = MutationKind.SEIMHIU,
             )
         }
 

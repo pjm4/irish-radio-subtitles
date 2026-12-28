@@ -178,6 +178,14 @@ android {
         compose = true
         buildConfig = true
     }
+
+    bundle {
+        language {
+            // Keep both English and Irish (values-ga) strings in every Play Store AAB install
+            // so users can switch the in-app language regardless of device system locale.
+            enableSplit = false
+        }
+    }
 }
 
 kotlin {

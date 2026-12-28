@@ -20,6 +20,9 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import eu.cloisfeicgaeilge.MainActivity
 import eu.cloisfeicgaeilge.R
+import eu.cloisfeicgaeilge.ui.AppLanguage
+import eu.cloisfeicgaeilge.ui.AppLanguagePrefs
+import eu.cloisfeicgaeilge.ui.localizedResources
 
 /**
  * Lightweight process-local bridge between [eu.cloisfeicgaeilge.ui.RadioViewModel] and
@@ -53,6 +56,10 @@ object RadioPlaybackBridge {
         private set
 
     @Volatile
+    var appLanguage: AppLanguage = AppLanguage.ENGLISH
+        private set
+
+    @Volatile
     internal var runningService: RadioPlaybackService? = null
 
     @Volatile
@@ -61,6 +68,7 @@ object RadioPlaybackBridge {
     private var lastSyncedActive: Boolean = false
     private var lastSyncedPlaying: Boolean = false
     private var lastSyncedSubtitle: String = ""
+    private var lastSyncedLanguage: AppLanguage? = null
 
     internal fun onServiceDestroyed(service: RadioPlaybackService) {
         if (runningService === service) {
@@ -70,30 +78,53 @@ object RadioPlaybackBridge {
         lastSyncedActive = false
     }
 
+    fun updateNotificationChannelLocale(context: Context, language: AppLanguage) {
+        val appContext = context.applicationContext
+        val nm = appContext.getSystemService(NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(RadioPlaybackService.CHANNEL_ID) == null) return
+        val res = appContext.localizedResources(language)
+        val channel = NotificationChannel(
+            RadioPlaybackService.CHANNEL_ID,
+            res.getString(R.string.notif_channel_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = res.getString(R.string.notif_channel_desc)
+            setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        nm.createNotificationChannel(channel)
+    }
+
     fun syncService(
         context: Context,
         active: Boolean,
         playing: Boolean,
         station: String = "RTÉ Raidió na Gaeltachta",
         subtitle: String? = null,
+        language: AppLanguage? = null,
     ) {
+        val appContext = context.applicationContext
+        val resolvedLanguage = language ?: AppLanguagePrefs.load(appContext)
+        val res = appContext.localizedResources(resolvedLanguage)
         val cleanSubtitle = subtitle?.trim()?.takeIf { it.isNotEmpty() }
-            ?: if (playing) "Playing live · Subtitles active in app" else "Paused"
+            ?: if (playing) res.getString(R.string.notif_subtitle_playing) else res.getString(R.string.notif_subtitle_paused)
         val changed = active != lastSyncedActive ||
             playing != lastSyncedPlaying ||
             cleanSubtitle != lastSyncedSubtitle ||
-            station != stationTitle
+            station != stationTitle ||
+            resolvedLanguage != lastSyncedLanguage
         isActive = active
         isPlaying = playing
         stationTitle = station
         subtitleLine = cleanSubtitle
+        appLanguage = resolvedLanguage
 
         if (!changed) return
         lastSyncedActive = active
         lastSyncedPlaying = playing
         lastSyncedSubtitle = cleanSubtitle
+        lastSyncedLanguage = resolvedLanguage
 
-        val appContext = context.applicationContext
         val currentService = runningService
         if (active) {
             if (currentService != null && !currentService.isStopping) {
@@ -214,6 +245,7 @@ class RadioPlaybackService : Service() {
                 return@post
             }
             if (!isForegroundStarted) return@post
+            ensureNotificationChannel()
             val notification = buildNotificationAndUpdateSession()
             val nm = getSystemService(NotificationManager::class.java)
             runCatching { nm?.notify(NOTIFICATION_ID, notification) }
@@ -290,13 +322,13 @@ class RadioPlaybackService : Service() {
 
     private fun ensureNotificationChannel() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(CHANNEL_ID) != null) return
+        val res = localizedResources(AppLanguagePrefs.load(this))
         val channel = NotificationChannel(
             CHANNEL_ID,
-            getString(R.string.notif_channel_name),
+            res.getString(R.string.notif_channel_name),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = getString(R.string.notif_channel_desc)
+            description = res.getString(R.string.notif_channel_desc)
             setShowBadge(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
@@ -307,11 +339,12 @@ class RadioPlaybackService : Service() {
         val playing = RadioPlaybackBridge.isPlaying
         val title = RadioPlaybackBridge.stationTitle
         val subtitle = RadioPlaybackBridge.subtitleLine
+        val res = localizedResources(AppLanguagePrefs.load(this))
 
         mediaSession?.let { session ->
             val metadata = MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, getString(R.string.app_brand_title))
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, res.getString(R.string.app_brand_title))
                 .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, subtitle)
                 .build()
             session.setMetadata(metadata)
@@ -366,7 +399,7 @@ class RadioPlaybackService : Service() {
         } else {
             android.R.drawable.ic_media_play
         }
-        val toggleLabel = if (playing) getString(R.string.notif_action_pause) else getString(R.string.notif_action_play)
+        val toggleLabel = if (playing) res.getString(R.string.notif_action_pause) else res.getString(R.string.notif_action_play)
         val toggleAction = Notification.Action.Builder(
             Icon.createWithResource(this, toggleIconRes),
             toggleLabel,
@@ -375,7 +408,7 @@ class RadioPlaybackService : Service() {
 
         val stopAction = Notification.Action.Builder(
             Icon.createWithResource(this, R.drawable.ic_media_stop),
-            getString(R.string.notif_action_stop),
+            res.getString(R.string.notif_action_stop),
             stopPending,
         ).build()
 
@@ -405,7 +438,7 @@ class RadioPlaybackService : Service() {
         const val ACTION_SYNC = "eu.cloisfeicgaeilge.action.SYNC_PLAYBACK"
         const val ACTION_TOGGLE_PLAY_PAUSE = "eu.cloisfeicgaeilge.action.TOGGLE_PLAY_PAUSE"
         const val ACTION_STOP = "eu.cloisfeicgaeilge.action.STOP_PLAYBACK"
-        private const val CHANNEL_ID = "clois_radio_playback"
+        internal const val CHANNEL_ID = "clois_radio_playback"
         private const val NOTIFICATION_ID = 1001
         private const val REQ_CONTENT = 1
         private const val REQ_TOGGLE = 2

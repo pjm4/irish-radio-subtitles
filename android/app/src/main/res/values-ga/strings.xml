@@ -1,0 +1,223 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand & Station -->
+    <string name="app_name">Clois Feic Gaeilge</string>
+    <string name="app_brand_title">Clois Gaeilge, Feic Gaeilge</string>
+    <string name="app_brand_title_nbsp">Clois\u00A0Gaeilge, Feic\u00A0Gaeilge</string>
+    <string name="app_brand_subtitle">Raidió beo le fotheidil</string>
+    <string name="station_name">RTÉ Raidió na Gaeltachta</string>
+    <string name="cd_brand_emblem">Suaitheantas fuaime Clois Gaeilge, Feic Gaeilge</string>
+    <string name="cd_celtic_emblem">Suaitheantas Ceilteach fuaime</string>
+    <string name="cd_listening_emblem">Suaitheantas éisteachta</string>
+
+    <!-- Notifications & Playback Service -->
+    <string name="notif_channel_name">Athsheinm Raidió Beo</string>
+    <string name="notif_channel_desc">Coinníonn sé fuaim bheo RTÉ Raidió na Gaeltachta ag seinm go réidh sa chúlra</string>
+    <string name="notif_subtitle_preroll">Fógra tosaigh · An craoladh beo ag tosú</string>
+    <string name="notif_subtitle_buffering">Ag maolánú na fuaime beo…</string>
+    <string name="notif_subtitle_playing_bg">Ag seinm beo · Cuirtear fotheidil ar sos sa chúlra</string>
+    <string name="notif_subtitle_playing_short">Ag seinm beo · Fotheidil ghníomhacha</string>
+    <string name="notif_subtitle_playing">Ag seinm beo · Fotheidil ghníomhacha san aip</string>
+    <string name="notif_subtitle_paused">Ar sos</string>
+    <string name="notif_action_play">Seinn</string>
+    <string name="notif_action_pause">Sos</string>
+    <string name="notif_action_stop">Stad</string>
+
+    <!-- Header, Idle Stage & Disclaimers -->
+    <string name="action_listen_live">Éist Beo</string>
+    <string name="action_close">Dún</string>
+    <string name="action_retry">Atriail</string>
+    <string name="tooltip_settings_error">Socruithe · Fadhb leis an bhfotha</string>
+    <string name="tooltip_settings_low_quota">Socruithe · Cuóta laethúil na bhfotheideal íseal</string>
+    <string name="tooltip_settings_default">Socruithe, téama agus cuóta laethúil</string>
+    <string name="cd_settings_low_quota">Socruithe (cuóta comharthaí íseal nó ídithe)</string>
+    <string name="cd_open_settings">Oscail na socruithe</string>
+    <string name="welcome_heading">Fáilte go Raidió na Gaeltachta</string>
+    <string name="cd_station_disclaimer">Séanadh an stáisiúin</string>
+    <string name="disclaimer_affiliation">Níl aon bhaint ag Clois Gaeilge, Feic Gaeilge le RTÉ ná le Raidió na Gaeltachta, agus níl sé formhuinithe acu. Sruthaítear an fhuaim go díreach ó chraoladh poiblí RTÉ.</string>
+    <string name="disclaimer_abair">Is le teicneolaíocht Abair.ie, arna óstáil ag Coláiste na Tríonóide, Baile Átha Cliath, a dhéantar an tras-scríobh beo Gaeilge. Ós rud é go ngintear na fotheidil go huathoibríoch ón raidió beo, d’fhéadfadh míchruinneas tarlú ó am go ham.</string>
+    <string name="idle_hero_body">Éist le raidió beo na Gaeilge le fotheidil bheo i nGaeilge, aistriúcháin Bhéarla, agus cabhair láithreach le focail.</string>
+    <string name="tooltip_listen_live">Sruthaigh RTÉ Raidió na Gaeltachta beo</string>
+    <string name="attribution_abair">Aithint cainte (ASR) ó ABAIR · Coláiste na Tríonóide</string>
+    <string name="asr_tooltip_title">Aithint Cainte Uathoibríoch</string>
+    <string name="asr_tooltip_body">— tras-scríobh beo ó chaint Ghaeilge go téacs.</string>
+
+    <!-- Error Banner & Waking Strip -->
+    <string name="error_audio_interrupted">Cuireadh isteach ar an sruth fuaime</string>
+    <string name="error_feed_unavailable">Níl fotha na bhfotheideal ar fáil</string>
+    <string name="error_feed_retry_hint">Leanann an raidió beo ar aghaidh; tapáil Atriail chun na fotheidil a athcheangal.</string>
+    <string name="status_waking_server">Ag dúiseacht freastalaí na bhfotheideal…</string>
+
+    <!-- Listening State Card -->
+    <string name="listening_headline_error">Earráid sa sruth</string>
+    <string name="listening_headline_ads">Fógraí ar an aer…</string>
+    <string name="listening_headline_waking">Ag dúiseacht an fhreastalaí…</string>
+    <string name="listening_headline_quota_exhausted">Sroicheadh teorainn laethúil na bhfotheideal</string>
+    <string name="listening_headline_listening">Ag éisteacht le Raidió na Gaeltachta…</string>
+    <string name="listening_headline_preparing">Ag ullmhú na bhfotheideal…</string>
+    <string name="listening_headline_connecting">Ag ceangal le Raidió na Gaeltachta…</string>
+    <string name="listening_headline_paused">Ar sos</string>
+    <string name="listening_sub_ad_caching">Fógra Gaeilge á thras-scríobh don taisce chomhroinnte — beidh na fotheidil le feiceáil go luath agus lódálfar láithreach iad an chéad uair eile.</string>
+    <string name="listening_sub_ad_quota">Fógraí ar an aer — fillfidh an craoladh go luath.</string>
+    <string name="listening_sub_ad_waking">Fógraí ar an aer — ag dúiseacht freastalaí na bhfotheideal as a chodladh (~10s).</string>
+    <string name="listening_sub_ad_awake">Fógraí ar an aer — tá an freastalaí dúisithe, agus beidh na fotheidil réidh nuair a fhillfidh an craoladh.</string>
+    <string name="listening_sub_ad_waiting">Fógraí ar an aer — beidh na fotheidil le feiceáil a luaithe a fhillfidh an craoladh.</string>
+    <string name="listening_pill_ad_caching">Ag tras-scríobh fógra Gaeilge…</string>
+    <string name="listening_pill_waking">Ag dúiseacht an fhreastalaí…</string>
+    <string name="listening_pill_awake_waiting">Freastalaí dúisithe · Ag fanacht leis an gcraoladh</string>
+    <string name="listening_pill_ads_waiting">Fógraí ar an aer · ag fanacht leis an gcraoladh</string>
+    <string name="listening_sub_waking_playing">Ag dúiseacht freastalaí na bhfotheideal as a chodladh (~10s) — leanann an fhuaim bheo ar aghaidh le linn dó tosú.</string>
+    <string name="listening_sub_waking_connecting">Ag ceangal le Raidió na Gaeltachta agus ag dúiseacht freastalaí na bhfotheideal (~10s)…</string>
+    <string name="listening_sub_quota_playing">Sroicheadh cuóta laethúil na bhfotheideal. Seinneann an fhuaim bheo ó RTÉ — atosóidh na fotheidil go huathoibríoch i ndiaidh meán oíche UTC.</string>
+    <string name="listening_sub_skipping_ad">Freastalaí dúisithe — ag léim thar fhógra tosaigh RTÉ roimh na fotheidil bheo.</string>
+    <string name="listening_pill_skipping_ad">Ag léim thar fhógra tosaigh…</string>
+    <string name="listening_sub_awake_preparing">Freastalaí dúisithe — na chéad fhotheidil bheo á n-ullmhú…</string>
+    <string name="listening_pill_awake_preparing">Freastalaí dúisithe · Ag ullmhú na bhfotheideal…</string>
+    <string name="listening_sub_preparing">Ag éisteacht beo — beidh na chéad fhotheidil le feiceáil go luath.</string>
+    <string name="listening_pill_preparing">Ag ullmhú na bhfotheideal beo…</string>
+    <string name="listening_sub_buffering_quota">Ag ceangal leis an bhfuaim bheo — sroicheadh cuóta laethúil na bhfotheideal (athshocrú ag meán oíche UTC).</string>
+    <string name="listening_pill_awake_connecting">Freastalaí dúisithe · Ag ceangal…</string>
+    <string name="listening_pill_connecting">Ag ceangal leis an sruth…</string>
+    <string name="listening_sub_buffering">Ag ceangal le Raidió na Gaeltachta — beidh na fotheidil le feiceáil go luath.</string>
+    <string name="listening_sub_paused">Tapáil Seinn thíos chun leanúint leis an raidió beo.</string>
+    <string name="countdown_resets_in">Athshocrú i gceann %1$s · 00:00 UTC</string>
+
+    <!-- Transcript Cards -->
+    <string name="badge_ad">Fógra</string>
+    <string name="hint_double_tap_replay">Tapáil faoi dhó le hathsheinm</string>
+    <string name="hint_tap_any_word">Tapáil aon fhocal</string>
+    <string name="hint_replay_line">Athsheinn an líne</string>
+    <string name="label_music">Ceol</string>
+    <string name="label_spoken_english">Béarla labhartha</string>
+    <string name="cd_music_harp">Léaráid de chláirseach Cheilteach agus de thonnta fuaime an Atlantaigh</string>
+    <string name="music_break_headline">Fotheidil ar sos</string>
+    <string name="music_break_body">Tá na fotheidil ar sos le linn an cheoil. Atosóidh an tras-scríobh cainte go huathoibríoch nuair a fhillfidh an láithreoir.</string>
+    <string name="gap_audio_missed_ga">Fágadh ar lár · %1$s</string>
+    <string name="gap_subtitles_paused_ga">Fotheidil ar sos · %1$s</string>
+    <string name="gap_audio_missed_sub">Fágadh fuaim ar lár le linn an tsosa (%1$s)</string>
+    <string name="gap_subtitles_paused_sub">Cuireadh na fotheidil ar sos (%1$s)</string>
+    <string name="quota_card_eyebrow">TEORAINN LAETHÚIL NA BHFOTHEIDEAL SROICHTE</string>
+    <string name="quota_card_headline">Sroicheadh teorainn laethúil na bhfotheideal</string>
+    <string name="quota_card_body">Tá cuóta tras-scríofa ABAIR an lae inniu ídithe. Leanann fuaim bheo an raidió ar aghaidh gan bhriseadh — atosóidh na fotheidil go huathoibríoch i ndiaidh meán oíche UTC.</string>
+
+    <!-- Transport Dock -->
+    <string name="tooltip_pause_broadcast">Cuir an craoladh ar sos</string>
+    <string name="tooltip_resume_live_radio">Lean leis an raidió beo</string>
+    <string name="cd_pause_broadcast">Cuir an craoladh ar sos</string>
+    <string name="cd_resume_broadcast">Lean leis an gcraoladh</string>
+    <string name="tooltip_rewind_10">Cas siar 10 soicind</string>
+    <string name="cd_rewind_10">Cas siar 10 soicind</string>
+    <string name="tooltip_stop_clear">Stad agus glan an seisiún</string>
+    <string name="cd_stop_stream">Stad an sruth</string>
+    <string name="cd_scrubber">Sleamhnán ama an raidió bheo</string>
+    <string name="state_live_edge">Ag an bpointe beo</string>
+    <string name="state_seconds_behind_live">%1$d soicind taobh thiar den chraoladh beo</string>
+    <string name="tooltip_jump_live">Léim ar ais go dtí an craoladh beo</string>
+    <string name="tooltip_at_live_edge">Ag seinm ag an bpointe beo</string>
+    <string name="action_go_live">Téigh Beo</string>
+    <string name="status_live">Beo</string>
+    <string name="tooltip_playback_speed">Luas athsheinm · Tapáil chun athrú</string>
+    <string name="tooltip_hide_en_panel">Folaigh painéal an Bhéarla (nó sleamhnaigh ar dheis)</string>
+    <string name="tooltip_show_en_panel">Taispeáin painéal an Bhéarla (nó sleamhnaigh ar chlé)</string>
+    <string name="cd_hide_en_translation">Folaigh an t-aistriúchán Béarla</string>
+    <string name="cd_show_en_translation">Taispeáin an t-aistriúchán Béarla</string>
+    <string name="state_on">Air</string>
+    <string name="state_off">As</string>
+    <string name="label_english_short">BÉ</string>
+    <string name="label_english_full">Béarla</string>
+
+    <!-- Word Inspector -->
+    <string name="word_base_form">Bunfhoirm: %1$s</string>
+    <string name="cd_close_word_definition">Dún sainmhíniú an fhocail</string>
+    <string name="word_translating">An focal á aistriú…</string>
+    <string name="word_fallback_hint">Tapáil Teanglann nó Foclóir thíos don sainmhíniú iomlán</string>
+    <string name="word_err_quota_reached">Cuóta laethúil sroichte — tapáil Teanglann nó Foclóir thíos</string>
+    <string name="word_err_unavailable">Níl aistriúchán ar fáil — tapáil Teanglann nó Foclóir thíos</string>
+    <string name="mutation_hyphen_prefix">Réimír \"%1$s\" bainte -&gt; bunfhoirm \"%2$s\"</string>
+    <string name="mutation_d_apostrophe">Mír aimsire caite/coinníollaí \"d\'\" bainte -&gt; bunfhoirm \"%1$s\"</string>
+    <string name="mutation_uru">Urú -&gt; bunfhoirm \"%1$s\"</string>
+    <string name="mutation_seimhiu">Séimhiú -&gt; bunfhoirm \"%1$s\"</string>
+    <string name="dict_teanglann">Teanglann</string>
+    <string name="dict_focloir">Foclóir</string>
+    <string name="dict_grammar">Gramadach</string>
+    <string name="toast_no_browser_dictionary">Níor aimsíodh aon bhrabhsálaí chun nasc an fhoclóra a oscailt</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Socruithe</string>
+    <string name="cd_close_settings">Dún na socruithe</string>
+    <string name="licenses_title">Ceadúnais</string>
+    <string name="licenses_fallback">Ceadúnaithe faoi Cheadúnas Apache 2.0.</string>
+    <string name="settings_en_subtitles_title">Fotheidil Bhéarla</string>
+    <string name="settings_en_subtitles_show_desc">Taispeáin aistriúcháin Bhéarla faoi gach líne Ghaeilge</string>
+    <string name="settings_en_subtitles_blur_desc">Doiléirigh línte Béarla — tapáil aon líne chun féachaint uirthi</string>
+    <string name="settings_en_subtitles_hide_desc">Folaigh línte Béarla chun éisteacht i nGaeilge amháin</string>
+    <string name="option_show">Taispeáin</string>
+    <string name="option_blur">Doiléirigh</string>
+    <string name="option_hide">Folaigh</string>
+    <string name="settings_language_title">Teanga na haipe</string>
+    <string name="settings_language_en_desc">Taispeáin biachláir agus rialtáin i mBéarla</string>
+    <string name="settings_language_ga_desc">Taispeáin biachláir agus rialtáin i nGaeilge</string>
+    <string name="option_lang_english">English</string>
+    <string name="option_lang_irish">Gaeilge</string>
+    <string name="settings_theme_title">Téama</string>
+    <string name="settings_theme_desc">Línéadach Árann sa lá nó Oíche Ghaeltachta</string>
+    <string name="option_theme_light">Geal</string>
+    <string name="option_theme_dark">Dorcha</string>
+    <string name="option_theme_system">Córas</string>
+    <string name="settings_word_highlight_title">Aibhsiú focal</string>
+    <string name="settings_word_highlight_on">Aibhsigh gach focal Gaeilge de réir mar a labhraítear é</string>
+    <string name="settings_word_highlight_off">As — léigh línte gan aibhsiú focal</string>
+    <string name="settings_waveforms_title">Beoigh tonnta fuaime</string>
+    <string name="settings_waveforms_on">Beoigh tonnta cainte agus ceoil ar chártaí</string>
+    <string name="settings_waveforms_off">Statach — coinnigh tonnfhoirmeacha na gcártaí socair</string>
+    <string name="settings_hints_title">Leideanna gothaí</string>
+    <string name="settings_hints_on">Taispeáin leideanna tapála agus athsheinm ar chártaí</string>
+    <string name="settings_hints_off">I bhfolach — cas air chun leideanna a thaispeáint</string>
+    <string name="settings_licenses_title">Ceadúnais Foinse Oscailte</string>
+    <string name="settings_licenses_subtitle">v%1$s · Clónna Apache 2.0 agus OFL</string>
+    <string name="cd_open_source_licenses">Ceadúnais foinse oscailte</string>
+    <string name="settings_privacy_title">Polasaí Príobháideachais</string>
+    <string name="cd_open_privacy_policy">Oscail an polasaí príobháideachais sa bhrabhsálaí</string>
+    <string name="toast_no_browser_privacy">Níor aimsíodh aon bhrabhsálaí chun an polasaí príobháideachais a oscailt</string>
+    <string name="settings_advanced_title">Ardsocruithe agus forbróir</string>
+    <string name="settings_advanced_subtitle">Cuóta ABAIR agus eolas tógála</string>
+    <string name="cd_collapse_advanced">Dún na hardsocruithe</string>
+    <string name="cd_expand_advanced">Oscail na hardsocruithe</string>
+    <string name="settings_abair_quota_header">ABAIR API v4 (%1$s) · %2$s</string>
+    <string name="settings_abair_quota_title_default">Cuóta Laethúil ABAIR API v4</string>
+    <string name="tooltip_quota_resets_midnight">Athshocraíonn an cuóta ag meán oíche UTC</string>
+    <string name="tooltip_refresh_quota">Athnuaigh an cuóta laethúil</string>
+    <string name="cd_refresh_quota">Athnuaigh cuóta ABAIR</string>
+    <string name="settings_quota_used">Úsáidte: %1$s</string>
+    <string name="settings_quota_left">Fágtha: %1$s (%2$d%% · ~%3$dn)</string>
+    <string name="settings_quota_cap">Uasteorainn laethúil: %1$s comhartha (athshocrú ag meán oíche UTC)</string>
+    <string name="settings_quota_checking">Ag seiceáil iarmhéid comharthaí ABAIR…</string>
+    <string name="settings_build_info_title">Eolas tógála</string>
+    <string name="settings_build_app">Aip</string>
+    <string name="settings_build_server">Freastalaí</string>
+    <string name="settings_build_publisher">Foilsitheoir</string>
+    <string name="settings_server_checking">Ag seiceáil…</string>
+    <string name="settings_server_older_build">Leagan níos sine (gan aitheantas)</string>
+    <string name="settings_server_asleep">Freastalaí ina chodladh</string>
+    <string name="settings_server_not_connected">Gan cheangal</string>
+    <string name="quota_status_active">gníomhach</string>
+    <string name="quota_status_ok">ceart go leor</string>
+    <string name="quota_status_exhausted">ídithe</string>
+
+    <!-- Errors & Status -->
+    <string name="err_no_internet">Gan cheangal idirlín</string>
+    <string name="err_no_https_server">Níl aon fhreastalaí fotheideal HTTPS cumraithe don leagan seo</string>
+    <string name="err_unauthorized">Neamhúdaraithe (seiceáil rún na haipe)</string>
+    <string name="err_unable_fetch_subtitles">Níorbh fhéidir na fotheidil a fháil</string>
+    <string name="err_subtitle_feed_http">Fotha na bhfotheideal HTTP %1$s</string>
+    <string name="err_subtitle_feed_non_json">Thug fotha na bhfotheideal freagra nach JSON é</string>
+    <string name="err_word_lookup_http">Cuardach focail HTTP %1$s</string>
+    <string name="err_word_lookup_failed">Theip ar chuardach an fhocail</string>
+    <string name="err_abair_status_http">Stádas ABAIR HTTP %1$s</string>
+    <string name="err_quota_check_failed">Theip ar sheiceáil an chuóta</string>
+    <string name="err_quota_limit_asleep">Teorainn laethúil sroichte — fanfaidh an freastalaí ina chodladh go meán oíche UTC</string>
+    <string name="err_quota_updates_on_start">Nuashonrófar an cuóta a luaithe a thosóidh na fotheidil bheo</string>
+    <string name="err_hls_playback">Earráid athsheinm HLS</string>
+    <string name="err_spend_cap_delayed">Sroicheadh teorainn caiteachais an aistriúcháin — moill ar na fotheidil</string>
+    <string name="err_rate_limit_delayed">Sroicheadh teorainn ráta an aistriúcháin — moill ar na fotheidil</string>
+</resources>

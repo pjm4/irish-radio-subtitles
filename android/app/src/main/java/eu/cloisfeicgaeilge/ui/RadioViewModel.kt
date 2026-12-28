@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import eu.cloisfeicgaeilge.BuildConfig
 import eu.cloisfeicgaeilge.CloisApplication
+import eu.cloisfeicgaeilge.R
 import eu.cloisfeicgaeilge.data.AbairQuota
 import eu.cloisfeicgaeilge.data.AdSubtitleCue
 import eu.cloisfeicgaeilge.data.AdSubtitleEntry
@@ -65,6 +66,7 @@ data class RadioUiState(
     val appSecret: String = BuildConfig.DEFAULT_APP_SECRET,
     val syncOffsetMs: Long = 0L,
     val englishMode: EnglishDisplayMode = EnglishDisplayMode.SHOW,
+    val appLanguage: AppLanguage = AppLanguage.ENGLISH,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val isSessionActive: Boolean = false,
     val hasEnteredBroadcast: Boolean = false,
@@ -137,6 +139,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             appSecret = BuildConfig.DEFAULT_APP_SECRET,
             syncOffsetMs = 0L,
             englishMode = loadSavedEnglishMode(),
+            appLanguage = AppLanguagePrefs.load(application),
             themeMode = loadSavedThemeMode(),
             abairQuota = loadCachedAbairQuota(),
             coachHintsDismissed = prefs.getBoolean(KEY_COACH_HINTS_DISMISSED, false),
@@ -386,12 +389,13 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
         val keepServiceAlive = activelyPlaying ||
             (state.isSessionActive && p.hasBufferedAudio && !lastStopWasExplicit && !pausedServiceExpired)
+        val res = getApplication<Application>().localizedResources(state.appLanguage)
         val subtitle = when {
-            p.isAdPlaying -> "Pre-roll ad · Live broadcast starting"
-            p.isBuffering -> "Buffering live audio..."
-            p.isPlaying && !isAppInForeground -> "Playing live · Subtitles pause in background"
-            p.isPlaying -> "Playing live · Subtitles active"
-            else -> "Paused"
+            p.isAdPlaying -> res.getString(R.string.notif_subtitle_preroll)
+            p.isBuffering -> res.getString(R.string.notif_subtitle_buffering)
+            p.isPlaying && !isAppInForeground -> res.getString(R.string.notif_subtitle_playing_bg)
+            p.isPlaying -> res.getString(R.string.notif_subtitle_playing_short)
+            else -> res.getString(R.string.notif_subtitle_paused)
         }
         RadioPlaybackBridge.syncService(
             context = getApplication(),
@@ -399,6 +403,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             playing = p.isPlaying || p.isBuffering,
             station = state.station,
             subtitle = subtitle,
+            language = state.appLanguage,
         )
     }
 
@@ -978,6 +983,13 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             out.add(updated)
         }
         return if (changed) out else segments
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        AppLanguagePrefs.save(getApplication(), language)
+        _uiState.update { it.copy(appLanguage = language) }
+        RadioPlaybackBridge.updateNotificationChannelLocale(getApplication(), language)
+        syncPlaybackNotification(_uiState.value)
     }
 
     fun setThemeMode(mode: AppThemeMode) {

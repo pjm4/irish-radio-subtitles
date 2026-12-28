@@ -200,6 +200,8 @@ internal fun SettingsSheet(
     abairQuotaError: String?,
     englishMode: EnglishDisplayMode,
     onSelectEnglishMode: (EnglishDisplayMode) -> Unit,
+    appLanguage: AppLanguage,
+    onSelectAppLanguage: (AppLanguage) -> Unit,
     themeMode: AppThemeMode,
     onSelectThemeMode: (AppThemeMode) -> Unit,
     appBuild: String,
@@ -231,6 +233,8 @@ internal fun SettingsSheet(
             abairQuotaError = abairQuotaError,
             englishMode = englishMode,
             onSelectEnglishMode = onSelectEnglishMode,
+            appLanguage = appLanguage,
+            onSelectAppLanguage = onSelectAppLanguage,
             themeMode = themeMode,
             onSelectThemeMode = onSelectThemeMode,
             appBuild = appBuild,
@@ -256,6 +260,8 @@ internal fun SettingsSheetContent(
     abairQuotaError: String?,
     englishMode: EnglishDisplayMode,
     onSelectEnglishMode: (EnglishDisplayMode) -> Unit,
+    appLanguage: AppLanguage,
+    onSelectAppLanguage: (AppLanguage) -> Unit,
     themeMode: AppThemeMode,
     onSelectThemeMode: (AppThemeMode) -> Unit,
     appBuild: String,
@@ -274,7 +280,8 @@ internal fun SettingsSheetContent(
 ) {
     val colors = CloisTheme.colors
     val context = LocalContext.current
-    val numFmt = remember { NumberFormat.getIntegerInstance(Locale.getDefault()) }
+    val res = appResources()
+    val numFmt = remember(appLanguage) { NumberFormat.getIntegerInstance(appLanguage.locale) }
     val scrollState = rememberScrollState()
     var advancedExpanded by rememberSaveable { mutableStateOf(initialAdvancedExpanded) }
     var showLicensesDialog by rememberSaveable { mutableStateOf(false) }
@@ -288,19 +295,20 @@ internal fun SettingsSheetContent(
     }
 
     if (showLicensesDialog) {
-        val noticesText = remember {
+        val noticesFallback = appString(R.string.licenses_fallback)
+        val noticesText = remember(noticesFallback) {
             runCatching {
                 context.resources.openRawResource(R.raw.third_party_notices)
                     .bufferedReader(Charsets.UTF_8)
                     .use { it.readText() }
-            }.getOrDefault("Licensed under Apache License 2.0.")
+            }.getOrDefault(noticesFallback)
         }
         AlertDialog(
             onDismissRequest = { showLicensesDialog = false },
             containerColor = colors.elevatedCard,
             title = {
                 Text(
-                    text = "Licenses",
+                    text = appString(R.string.licenses_title),
                     fontFamily = CloisFonts.Newsreader,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -326,7 +334,7 @@ internal fun SettingsSheetContent(
             confirmButton = {
                 TextButton(onClick = { showLicensesDialog = false }) {
                     Text(
-                        text = "Close",
+                        text = appString(R.string.action_close),
                         fontFamily = CloisFonts.RedHatDisplay,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.primary,
@@ -350,7 +358,7 @@ internal fun SettingsSheetContent(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "Settings",
+                text = appString(R.string.settings_title),
                 fontFamily = CloisFonts.Newsreader,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -369,7 +377,7 @@ internal fun SettingsSheetContent(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = CloisIcons.Close,
-                        contentDescription = "Close settings",
+                        contentDescription = appString(R.string.cd_close_settings),
                         tint = colors.onSurface,
                         modifier = Modifier.size(18.dp),
                     )
@@ -390,7 +398,7 @@ internal fun SettingsSheetContent(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "English subtitles",
+                        text = appString(R.string.settings_en_subtitles_title),
                         fontFamily = CloisFonts.RedHatDisplay,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -398,9 +406,9 @@ internal fun SettingsSheetContent(
                     )
                     Text(
                         text = when (englishMode) {
-                            EnglishDisplayMode.SHOW -> "Show English translations below each Irish line"
-                            EnglishDisplayMode.BLUR -> "Blur English lines — tap any line to peek"
-                            EnglishDisplayMode.HIDE -> "Hide English lines for full Irish immersion"
+                            EnglishDisplayMode.SHOW -> appString(R.string.settings_en_subtitles_show_desc)
+                            EnglishDisplayMode.BLUR -> appString(R.string.settings_en_subtitles_blur_desc)
+                            EnglishDisplayMode.HIDE -> appString(R.string.settings_en_subtitles_hide_desc)
                         },
                         fontFamily = CloisFonts.RedHatDisplay,
                         fontSize = 12.sp,
@@ -421,9 +429,9 @@ internal fun SettingsSheetContent(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         val options = listOf(
-                            EnglishDisplayMode.SHOW to "Show",
-                            EnglishDisplayMode.BLUR to "Blur",
-                            EnglishDisplayMode.HIDE to "Hide",
+                            EnglishDisplayMode.SHOW to appString(R.string.option_show),
+                            EnglishDisplayMode.BLUR to appString(R.string.option_blur),
+                            EnglishDisplayMode.HIDE to appString(R.string.option_hide),
                         )
                         options.forEach { (mode, label) ->
                             val selected = englishMode == mode
@@ -467,7 +475,7 @@ internal fun SettingsSheetContent(
             }
         }
 
-        // 2. Theme Selector (Light / Dark / System)
+        // 2. App Language Selector (English / Gaeilge)
         Surface(
             color = colors.surfaceContainerLow,
             shape = RoundedCornerShape(20.dp),
@@ -480,14 +488,17 @@ internal fun SettingsSheetContent(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Theme",
+                        text = appString(R.string.settings_language_title),
                         fontFamily = CloisFonts.RedHatDisplay,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.onSurface,
                     )
                     Text(
-                        text = "Aran Linen daylight or Gaeltacht Night",
+                        text = when (appLanguage) {
+                            AppLanguage.ENGLISH -> appString(R.string.settings_language_en_desc)
+                            AppLanguage.IRISH -> appString(R.string.settings_language_ga_desc)
+                        },
                         fontFamily = CloisFonts.RedHatDisplay,
                         fontSize = 12.sp,
                         color = colors.onSurfaceVariant,
@@ -507,9 +518,94 @@ internal fun SettingsSheetContent(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         val options = listOf(
-                            AppThemeMode.LIGHT to "Light",
-                            AppThemeMode.DARK to "Dark",
-                            AppThemeMode.SYSTEM to "System",
+                            AppLanguage.ENGLISH to appString(R.string.option_lang_english),
+                            AppLanguage.IRISH to appString(R.string.option_lang_irish),
+                        )
+                        options.forEach { (lang, label) ->
+                            val selected = appLanguage == lang
+                            val bg by animateColorAsState(
+                                targetValue = if (selected) colors.primary else Color.Transparent,
+                                animationSpec = tween(durationMillis = 150),
+                                label = "langBtnBg",
+                            )
+                            val fg by animateColorAsState(
+                                targetValue = if (selected) colors.onPrimary else colors.onSurfaceVariant,
+                                animationSpec = tween(durationMillis = 150),
+                                label = "langBtnFg",
+                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(bg)
+                                    .selectable(
+                                        selected = selected,
+                                        role = Role.RadioButton,
+                                        onClick = { onSelectAppLanguage(lang) },
+                                    )
+                                    .padding(vertical = 8.dp),
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontFamily = CloisFonts.RedHatDisplay,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = fg,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Theme Selector (Light / Dark / System)
+        Surface(
+            color = colors.surfaceContainerLow,
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, colors.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = appString(R.string.settings_theme_title),
+                        fontFamily = CloisFonts.RedHatDisplay,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = appString(R.string.settings_theme_desc),
+                        fontFamily = CloisFonts.RedHatDisplay,
+                        fontSize = 12.sp,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                Surface(
+                    color = colors.surfaceContainer,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectableGroup()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val options = listOf(
+                            AppThemeMode.LIGHT to appString(R.string.option_theme_light),
+                            AppThemeMode.DARK to appString(R.string.option_theme_dark),
+                            AppThemeMode.SYSTEM to appString(R.string.option_theme_system),
                         )
                         options.forEach { (mode, label) ->
                             val selected = themeMode == mode
@@ -553,7 +649,7 @@ internal fun SettingsSheetContent(
             }
         }
 
-        // 3. Display & Motion Toggles (Word highlighting, Audio waves, Gesture hints)
+        // 4. Display & Motion Toggles (Word highlighting, Audio waves, Gesture hints)
         Surface(
             color = colors.surfaceContainerLow,
             shape = RoundedCornerShape(20.dp),
@@ -562,11 +658,11 @@ internal fun SettingsSheetContent(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 SettingsToggleRow(
-                    title = "Word highlighting",
+                    title = appString(R.string.settings_word_highlight_title),
                     subtitle = if (wordHighlightingEnabled) {
-                        "Highlight each Irish word as it is spoken"
+                        appString(R.string.settings_word_highlight_on)
                     } else {
-                        "Off — read lines without word highlights"
+                        appString(R.string.settings_word_highlight_off)
                     },
                     checked = wordHighlightingEnabled,
                     onCheckedChange = onToggleWordHighlighting,
@@ -577,11 +673,11 @@ internal fun SettingsSheetContent(
                     modifier = Modifier.padding(horizontal = 14.dp),
                 )
                 SettingsToggleRow(
-                    title = "Animate audio waves",
+                    title = appString(R.string.settings_waveforms_title),
                     subtitle = if (animateWaveforms) {
-                        "Animate speech & music waves on cards"
+                        appString(R.string.settings_waveforms_on)
                     } else {
-                        "Static — keep card waveforms still"
+                        appString(R.string.settings_waveforms_off)
                     },
                     checked = animateWaveforms,
                     onCheckedChange = onToggleAnimateWaveforms,
@@ -592,11 +688,11 @@ internal fun SettingsSheetContent(
                     modifier = Modifier.padding(horizontal = 14.dp),
                 )
                 SettingsToggleRow(
-                    title = "Gesture hints",
+                    title = appString(R.string.settings_hints_title),
                     subtitle = if (coachHintsEnabled) {
-                        "Show card tap & replay hints"
+                        appString(R.string.settings_hints_on)
                     } else {
-                        "Hidden — toggle on to show card hints"
+                        appString(R.string.settings_hints_off)
                     },
                     checked = coachHintsEnabled,
                     onCheckedChange = onToggleCoachHints,
@@ -604,18 +700,18 @@ internal fun SettingsSheetContent(
             }
         }
 
-        // 4. Open Source Licenses & Privacy Policy Card
+        // 5. Open Source Licenses & Privacy Policy Card
         val appVersionShort = remember { BuildConfig.VERSION_NAME.substringBefore('+') }
         val serverBuildLabel = when {
             !serverBuild.isNullOrBlank() -> serverBuild
-            abairQuotaLoading -> "Checking..."
-            hasContactedServer -> "Older build (no ID)"
+            abairQuotaLoading -> appString(R.string.settings_server_checking)
+            hasContactedServer -> appString(R.string.settings_server_older_build)
             !abairQuotaError.isNullOrBlank() && (
                 abairQuotaError.contains("asleep", ignoreCase = true) ||
                     abairQuotaError.contains("waking", ignoreCase = true) ||
                     abairQuotaError.contains("starting", ignoreCase = true)
-                ) -> "Server asleep"
-            else -> "Not connected"
+                ) -> appString(R.string.settings_server_asleep)
+            else -> appString(R.string.settings_server_not_connected)
         }
         Surface(
             color = colors.surfaceContainerLow,
@@ -642,14 +738,14 @@ internal fun SettingsSheetContent(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "Open Source Licenses",
+                            text = appString(R.string.settings_licenses_title),
                             fontFamily = CloisFonts.RedHatDisplay,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colors.onSurface,
                         )
                         Text(
-                            text = "v$appVersionShort · Apache 2.0 & OFL fonts",
+                            text = appString(R.string.settings_licenses_subtitle, appVersionShort),
                             fontFamily = CloisFonts.RedHatDisplay,
                             fontSize = 12.sp,
                             color = colors.onSurfaceVariant,
@@ -657,7 +753,7 @@ internal fun SettingsSheetContent(
                     }
                     Icon(
                         imageVector = CloisIcons.InfoOutlined,
-                        contentDescription = "Open source licenses",
+                        contentDescription = appString(R.string.cd_open_source_licenses),
                         tint = colors.primary,
                         modifier = Modifier.size(20.dp),
                     )
@@ -678,7 +774,7 @@ internal fun SettingsSheetContent(
                             }.onFailure {
                                 Toast.makeText(
                                     context,
-                                    "No browser app found to open privacy policy",
+                                    res.getString(R.string.toast_no_browser_privacy),
                                     Toast.LENGTH_SHORT,
                                 ).show()
                             }
@@ -695,7 +791,7 @@ internal fun SettingsSheetContent(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "Privacy Policy",
+                            text = appString(R.string.settings_privacy_title),
                             fontFamily = CloisFonts.RedHatDisplay,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -710,7 +806,7 @@ internal fun SettingsSheetContent(
                     }
                     Icon(
                         imageVector = CloisIcons.OpenInNew,
-                        contentDescription = "Open privacy policy in browser",
+                        contentDescription = appString(R.string.cd_open_privacy_policy),
                         tint = colors.primary,
                         modifier = Modifier.size(20.dp),
                     )
@@ -718,7 +814,7 @@ internal fun SettingsSheetContent(
             }
         }
 
-        // 5. Advanced / Developer (collapsed by default)
+        // 6. Advanced / Developer (collapsed by default)
         val chevronRotation by animateFloatAsState(
             targetValue = if (advancedExpanded) 180f else 0f,
             animationSpec = tween(durationMillis = 200),
@@ -756,14 +852,14 @@ internal fun SettingsSheetContent(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "Advanced & developer",
+                            text = appString(R.string.settings_advanced_title),
                             fontFamily = CloisFonts.RedHatDisplay,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colors.onSurface,
                         )
                         Text(
-                            text = "ABAIR quota & build info",
+                            text = appString(R.string.settings_advanced_subtitle),
                             fontFamily = CloisFonts.RedHatDisplay,
                             fontSize = 12.sp,
                             color = colors.onSurfaceVariant,
@@ -784,9 +880,9 @@ internal fun SettingsSheetContent(
                         Icon(
                             imageVector = CloisIcons.ExpandMore,
                             contentDescription = if (advancedExpanded) {
-                                "Collapse advanced settings"
+                                appString(R.string.cd_collapse_advanced)
                             } else {
-                                "Expand advanced settings"
+                                appString(R.string.cd_expand_advanced)
                             },
                             tint = colors.onSurfaceVariant,
                             modifier = Modifier
@@ -822,9 +918,13 @@ internal fun SettingsSheetContent(
                             ) {
                                 Text(
                                     text = if (abairQuota != null) {
-                                        "ABAIR API v4 (${abairQuota.tier}) · ${abairQuota.status}"
+                                        appString(
+                                            R.string.settings_abair_quota_header,
+                                            abairQuota.tier,
+                                            localizeQuotaStatus(abairQuota.status, res),
+                                        )
                                     } else {
-                                        "ABAIR API v4 Daily Quota"
+                                        appString(R.string.settings_abair_quota_title_default)
                                     },
                                     fontFamily = CloisFonts.RedHatDisplay,
                                     fontSize = 13.5.sp,
@@ -834,7 +934,11 @@ internal fun SettingsSheetContent(
                                 )
                                 val isQuotaExhausted = abairQuota?.isExhausted == true
                                 LongHoldTooltip(
-                                    text = if (isQuotaExhausted) "Quota resets at Midnight UTC" else "Refresh daily quota",
+                                    text = if (isQuotaExhausted) {
+                                        appString(R.string.tooltip_quota_resets_midnight)
+                                    } else {
+                                        appString(R.string.tooltip_refresh_quota)
+                                    },
                                 ) {
                                     IconButton(
                                         onClick = onRefreshQuota,
@@ -851,9 +955,9 @@ internal fun SettingsSheetContent(
                                             Icon(
                                                 imageVector = CloisIcons.Refresh,
                                                 contentDescription = if (isQuotaExhausted) {
-                                                    "Quota resets at Midnight UTC"
+                                                    appString(R.string.tooltip_quota_resets_midnight)
                                                 } else {
-                                                    "Refresh ABAIR quota"
+                                                    appString(R.string.cd_refresh_quota)
                                                 },
                                                 tint = if (isQuotaExhausted) colors.outline else colors.primary,
                                                 modifier = Modifier.size(20.dp),
@@ -870,13 +974,18 @@ internal fun SettingsSheetContent(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
-                                        text = "Used: ${numFmt.format(abairQuota.spent)}",
+                                        text = appString(R.string.settings_quota_used, numFmt.format(abairQuota.spent)),
                                         fontFamily = CloisFonts.RedditMono,
                                         fontSize = 12.sp,
                                         color = colors.onSurfaceVariant,
                                     )
                                     Text(
-                                        text = "Left: ${numFmt.format(abairQuota.left)} (${abairQuota.leftPercent}% · ~${abairQuota.leftMinutesEst}m)",
+                                        text = appString(
+                                            R.string.settings_quota_left,
+                                            numFmt.format(abairQuota.left),
+                                            abairQuota.leftPercent,
+                                            abairQuota.leftMinutesEst,
+                                        ),
                                         fontFamily = CloisFonts.RedditMono,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium,
@@ -893,14 +1002,14 @@ internal fun SettingsSheetContent(
                                         .clip(RoundedCornerShape(999.dp)),
                                 )
                                 Text(
-                                    text = "Daily cap: ${numFmt.format(abairQuota.cap)} tokens (resets Midnight UTC)",
+                                    text = appString(R.string.settings_quota_cap, numFmt.format(abairQuota.cap)),
                                     fontFamily = CloisFonts.RedHatDisplay,
                                     fontSize = 11.5.sp,
                                     color = colors.onSurfaceVariant,
                                 )
                                 if (!abairQuotaError.isNullOrBlank()) {
                                     Text(
-                                        text = abairQuotaError,
+                                        text = localizeErrorMessage(abairQuotaError, res),
                                         fontFamily = CloisFonts.RedHatDisplay,
                                         fontSize = 11.5.sp,
                                         color = colors.onSurfaceVariant,
@@ -911,14 +1020,14 @@ internal fun SettingsSheetContent(
                                     abairQuotaError.startsWith("Server asleep", ignoreCase = true) ||
                                     abairQuotaError.startsWith("Server still", ignoreCase = true)
                                 Text(
-                                    text = abairQuotaError,
+                                    text = localizeErrorMessage(abairQuotaError, res),
                                     fontFamily = CloisFonts.RedHatDisplay,
                                     fontSize = 12.5.sp,
                                     color = if (isWaking) colors.onSurfaceVariant else colors.error,
                                 )
                             } else {
                                 Text(
-                                    text = "Checking ABAIR token balance...",
+                                    text = appString(R.string.settings_quota_checking),
                                     fontFamily = CloisFonts.RedHatDisplay,
                                     fontSize = 12.5.sp,
                                     color = colors.onSurfaceVariant,
@@ -943,7 +1052,7 @@ internal fun SettingsSheetContent(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "Build info",
+                                    text = appString(R.string.settings_build_info_title),
                                     fontFamily = CloisFonts.RedHatDisplay,
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -956,14 +1065,14 @@ internal fun SettingsSheetContent(
                                     color = colors.onSurfaceVariant,
                                 )
                             }
-                            BuildInfoRow(label = "App", value = appBuild)
+                            BuildInfoRow(label = appString(R.string.settings_build_app), value = appBuild)
                             BuildInfoRow(
-                                label = "Server",
+                                label = appString(R.string.settings_build_server),
                                 value = serverBuildLabel,
                                 muted = serverBuild.isNullOrBlank(),
                             )
                             if (!publisherBuild.isNullOrBlank()) {
-                                BuildInfoRow(label = "Publisher", value = publisherBuild)
+                                BuildInfoRow(label = appString(R.string.settings_build_publisher), value = publisherBuild)
                             }
                         }
                     }
