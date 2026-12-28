@@ -179,6 +179,7 @@ private fun PreviewHost(
                 onToggleWordHighlighting = {},
                 onToggleAnimateWaveforms = {},
                 onToggleCoachHints = {},
+                onDismissLandscapeHint = {},
                 onRefreshQuota = {},
                 initialLandscapeTranslationOpen = initialLandscapeTranslationOpen,
             )

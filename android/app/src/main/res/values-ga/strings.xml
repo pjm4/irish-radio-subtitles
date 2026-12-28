@@ -87,6 +87,10 @@
     <string name="hint_double_tap_replay">Tapáil faoi dhó le hathsheinm</string>
     <string name="hint_tap_any_word">Tapáil aon fhocal</string>
     <string name="hint_replay_line">Athsheinn an líne</string>
+    <string name="hint_rotate_landscape_title">Rothlaigh don amharc tírdhreacha</string>
+    <string name="hint_rotate_landscape_subtitle">Fotheidil Ghaeilge agus Bhéarla taobh le taobh</string>
+    <string name="cd_dismiss_rotate_hint">Dún an leid rothlaithe</string>
+    <string name="cd_rotate_device_animation">Rothlaigh an gléas ar a thaobh don amharc tírdhreacha</string>
     <string name="label_music">Ceol</string>
     <string name="label_spoken_english">Béarla labhartha</string>
     <string name="cd_music_harp">Léaráid de chláirseach Cheilteach agus de thonnta fuaime an Atlantaigh</string>
@@ -171,7 +175,7 @@
     <string name="settings_waveforms_on">Beoigh tonnta cainte agus ceoil ar chártaí</string>
     <string name="settings_waveforms_off">Statach — coinnigh tonnfhoirmeacha na gcártaí socair</string>
     <string name="settings_hints_title">Leideanna gothaí</string>
-    <string name="settings_hints_on">Taispeáin leideanna tapála agus athsheinm ar chártaí</string>
+    <string name="settings_hints_on">Taispeáin leideanna tapála, athsheinm agus rothlaithe</string>
     <string name="settings_hints_off">I bhfolach — cas air chun leideanna a thaispeáint</string>
     <string name="settings_licenses_title">Ceadúnais Foinse Oscailte</string>
     <string name="settings_licenses_subtitle">v%1$s · Clónna Apache 2.0 agus OFL</string>

@@ -13,6 +13,8 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -128,7 +130,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate as drawScopeRotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -137,6 +142,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -191,10 +197,14 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal val LocalAudioLevelSource = staticCompositionLocalOf<AudioLevelSource?> { null }
@@ -254,6 +264,7 @@ fun MainScreen(
             onToggleWordHighlighting = { enabled -> viewModel.setWordHighlightingEnabled(enabled) },
             onToggleAnimateWaveforms = { enabled -> viewModel.setAnimateWaveforms(enabled) },
             onToggleCoachHints = { enabled -> viewModel.setCoachHintsEnabled(enabled) },
+            onDismissLandscapeHint = { viewModel.dismissLandscapeHint() },
             onRefreshQuota = { viewModel.refreshAbairQuota(silent = false) },
         )
     }
@@ -284,6 +295,7 @@ internal fun MainScreenContent(
     onToggleWordHighlighting: (Boolean) -> Unit,
     onToggleAnimateWaveforms: (Boolean) -> Unit,
     onToggleCoachHints: (Boolean) -> Unit,
+    onDismissLandscapeHint: () -> Unit = {},
     onRefreshQuota: () -> Unit,
     initialLandscapeTranslationOpen: Boolean? = null,
 ) {
@@ -461,6 +473,44 @@ internal fun MainScreenContent(
     }
 
     val hasError = state.feedError != null || state.player.errorMessage != null
+    val isInPreview = LocalInspectionMode.current
+    val hasDisplayedSubtitles = !showEmptyCenter &&
+        !showingPreRollAdSubtitles &&
+        state.cards.any { !it.isMusicGroup && !it.isMissedGap }
+    var rotateHintReady by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(hasDisplayedSubtitles, isIdleEmpty) {
+        if (isIdleEmpty || !hasDisplayedSubtitles) {
+            rotateHintReady = false
+        } else {
+            delay(650L)
+            rotateHintReady = true
+        }
+    }
+
+    LaunchedEffect(isLandscapeSubtitleMode, hasDisplayedSubtitles, state.landscapeHintDismissed) {
+        if (
+            shouldAutoDismissLandscapeHint(
+                isLandscapeSubtitleMode = isLandscapeSubtitleMode,
+                hasDisplayedSubtitles = hasDisplayedSubtitles,
+                alreadyDismissed = state.landscapeHintDismissed,
+            )
+        ) {
+            onDismissLandscapeHint()
+        }
+    }
+
+    val showLandscapeRotateHint = shouldShowLandscapeRotateHint(
+        isLandscape = isLandscape,
+        isIdleEmpty = isIdleEmpty,
+        hasDisplayedSubtitles = hasDisplayedSubtitles,
+        isReady = rotateHintReady || isInPreview,
+        gestureHintsEnabled = gestureHintsEnabled,
+        landscapeHintDismissed = state.landscapeHintDismissed,
+        hasError = hasError,
+        isWakingServer = state.isWakingServer,
+        isQuotaExhausted = isQuotaExhausted,
+    )
 
     Scaffold(
         containerColor = colors.surface,
@@ -675,6 +725,31 @@ internal fun MainScreenContent(
                         WakingStatusStrip(
                             text = appString(R.string.status_waking_server),
                         )
+                    }
+
+                    AnimatedVisibility(
+                        visible = showLandscapeRotateHint,
+                        enter = expandVertically(
+                            animationSpec = tween(
+                                durationMillis = 260,
+                                easing = CubicBezierEasing(0.2f, 0f, 0f, 1f),
+                            ),
+                            expandFrom = Alignment.Top,
+                        ) + fadeIn(animationSpec = tween(durationMillis = 220, delayMillis = 40)),
+                        exit = shrinkVertically(
+                            animationSpec = tween(
+                                durationMillis = 180,
+                                easing = CubicBezierEasing(0.3f, 0f, 1f, 1f),
+                            ),
+                            shrinkTowards = Alignment.Top,
+                        ) + fadeOut(animationSpec = tween(durationMillis = 130)),
+                    ) {
+                        Column {
+                            Spacer(Modifier.height(8.dp))
+                            LandscapeRotateHintStrip(
+                                onDismiss = onDismissLandscapeHint,
+                            )
+                        }
                     }
 
                     Spacer(Modifier.height(10.dp))
@@ -916,27 +991,27 @@ private fun BrandHeader(
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .displayCutoutPadding()
-                .padding(horizontal = 16.dp, vertical = if (compact) 6.dp else 12.dp),
+                .padding(horizontal = 16.dp, vertical = if (compact) 4.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            AcousticEmblem(size = 40.dp)
+            AcousticEmblem(size = if (compact) 34.dp else 40.dp)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = appString(R.string.app_brand_title_nbsp),
                     fontFamily = CloisFonts.Newsreader,
-                    fontSize = 19.5.sp,
+                    fontSize = if (compact) 18.sp else 19.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    lineHeight = 23.sp,
+                    lineHeight = if (compact) 21.sp else 23.sp,
                     letterSpacing = (-0.2).sp,
                     color = colors.onSurface,
                 )
                 Text(
                     text = appString(R.string.app_brand_subtitle),
                     fontFamily = CloisFonts.RedHatDisplay,
-                    fontSize = 12.sp,
+                    fontSize = if (compact) 11.5.sp else 12.sp,
                     fontWeight = FontWeight.Medium,
-                    lineHeight = 16.sp,
+                    lineHeight = if (compact) 14.5.sp else 16.sp,
                     letterSpacing = 0.15.sp,
                     color = colors.onSurfaceVariant,
                 )
@@ -955,7 +1030,7 @@ private fun BrandHeader(
                         border = BorderStroke(1.dp, colors.outlineVariant),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(48.dp)
+                            .size(if (compact) 42.dp else 48.dp)
                             .clip(CircleShape)
                             .clickable(onClick = onOpenSettings),
                     ) {
@@ -1334,6 +1409,368 @@ private fun WakingStatusStrip(text: String) {
     }
 }
 
+internal fun shouldShowLandscapeRotateHint(
+    isLandscape: Boolean,
+    isIdleEmpty: Boolean,
+    hasDisplayedSubtitles: Boolean,
+    isReady: Boolean,
+    gestureHintsEnabled: Boolean,
+    landscapeHintDismissed: Boolean,
+    hasError: Boolean,
+    isWakingServer: Boolean,
+    isQuotaExhausted: Boolean,
+): Boolean {
+    return !isLandscape &&
+        !isIdleEmpty &&
+        hasDisplayedSubtitles &&
+        isReady &&
+        gestureHintsEnabled &&
+        !landscapeHintDismissed &&
+        !hasError &&
+        !isWakingServer &&
+        !isQuotaExhausted
+}
+
+internal fun shouldAutoDismissLandscapeHint(
+    isLandscapeSubtitleMode: Boolean,
+    hasDisplayedSubtitles: Boolean,
+    alreadyDismissed: Boolean,
+): Boolean {
+    return isLandscapeSubtitleMode && hasDisplayedSubtitles && !alreadyDismissed
+}
+
+@Composable
+private fun LandscapeRotateHintStrip(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = CloisTheme.colors
+    val dismissCd = appString(R.string.cd_dismiss_rotate_hint)
+    val glyphCd = appString(R.string.cd_rotate_device_animation)
+
+    Surface(
+        color = colors.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            1.dp,
+            colors.primary.copy(alpha = if (colors.isDark) 0.24f else 0.16f),
+        ),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            AnimatedRotatePhoneGlyph(
+                contentDescription = glyphCd,
+                modifier = Modifier.size(34.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = appString(R.string.hint_rotate_landscape_title),
+                    fontFamily = CloisFonts.RedHatDisplay,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 17.sp,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = appString(R.string.hint_rotate_landscape_subtitle),
+                    fontFamily = CloisFonts.RedHatDisplay,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Normal,
+                    lineHeight = 15.sp,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        role = Role.Button,
+                        onClick = onDismiss,
+                    ),
+            ) {
+                Icon(
+                    imageVector = CloisIcons.Close,
+                    contentDescription = dismissCd,
+                    tint = colors.onSurfaceVariant.copy(alpha = 0.78f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnimatedRotatePhoneGlyph(
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = CloisTheme.colors
+    val context = LocalContext.current
+    val isInPreview = LocalInspectionMode.current
+    val reducedMotion = remember(context) {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
+    val shouldAnimate = !reducedMotion && !isInPreview
+
+    val rotationDeg = remember { Animatable(if (shouldAnimate) 0f else -28f) }
+    val portraitLinesAlpha = remember { Animatable(if (shouldAnimate) 1f else 0.85f) }
+    val landscapeSplitAlpha = remember { Animatable(0f) }
+    val arcSweep = remember { Animatable(if (shouldAnimate) 0f else 1f) }
+    val arcAlpha = remember { Animatable(if (shouldAnimate) 0f else 0.78f) }
+
+    LaunchedEffect(shouldAnimate) {
+        if (!shouldAnimate) {
+            rotationDeg.snapTo(-28f)
+            portraitLinesAlpha.snapTo(0.85f)
+            landscapeSplitAlpha.snapTo(0f)
+            arcSweep.snapTo(1f)
+            arcAlpha.snapTo(0.78f)
+            return@LaunchedEffect
+        }
+        val turnEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+        val returnEase = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+        rotationDeg.snapTo(0f)
+        portraitLinesAlpha.snapTo(1f)
+        landscapeSplitAlpha.snapTo(0f)
+        arcSweep.snapTo(0f)
+        arcAlpha.snapTo(0f)
+
+        while (true) {
+            delay(850L)
+            // Smoothly rotate phone counterclockwise into landscape and reveal split layout
+            coroutineScope {
+                launch {
+                    rotationDeg.animateTo(-90f, tween(durationMillis = 720, easing = turnEase))
+                }
+                launch {
+                    arcSweep.snapTo(0f)
+                    arcSweep.animateTo(1f, tween(durationMillis = 560, easing = turnEase))
+                }
+                launch {
+                    arcAlpha.animateTo(0.82f, tween(durationMillis = 180))
+                    delay(220L)
+                    arcAlpha.animateTo(0f, tween(durationMillis = 280))
+                }
+                launch {
+                    portraitLinesAlpha.animateTo(0f, tween(durationMillis = 220))
+                }
+                launch {
+                    delay(360L)
+                    landscapeSplitAlpha.animateTo(1f, tween(durationMillis = 320))
+                }
+            }
+            // Calm hold in landscape showcasing the side-by-side Irish & English panes
+            delay(1750L)
+            // Gentle return to portrait
+            coroutineScope {
+                launch {
+                    landscapeSplitAlpha.animateTo(0f, tween(durationMillis = 160))
+                }
+                launch {
+                    rotationDeg.animateTo(0f, tween(durationMillis = 580, easing = returnEase))
+                }
+                launch {
+                    delay(300L)
+                    portraitLinesAlpha.animateTo(1f, tween(durationMillis = 260))
+                }
+            }
+            delay(850L)
+        }
+    }
+
+    Canvas(
+        modifier = modifier.semantics {
+            this.contentDescription = contentDescription
+        },
+    ) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val phoneW = 14.dp.toPx()
+        val phoneH = 21.5.dp.toPx()
+        val cornerR = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+        val bezelStroke = 1.45.dp.toPx()
+
+        // Delicate terracotta rotation arc sweeping counterclockwise above-left of the device
+        val curArcAlpha = arcAlpha.value.coerceIn(0f, 1f)
+        val curArcSweep = arcSweep.value.coerceIn(0f, 1f)
+        if (curArcAlpha > 0.02f && curArcSweep > 0.02f) {
+            val arcRadius = 14.4.dp.toPx()
+            val arcStartDeg = -76f
+            val sweepDeg = -66f * curArcSweep
+            val arcColor = colors.secondary.copy(alpha = curArcAlpha)
+            val arcStroke = 1.35.dp.toPx()
+            drawArc(
+                color = arcColor,
+                startAngle = arcStartDeg,
+                sweepAngle = sweepDeg,
+                useCenter = false,
+                topLeft = Offset(cx - arcRadius, cy - arcRadius),
+                size = Size(arcRadius * 2f, arcRadius * 2f),
+                style = Stroke(width = arcStroke, cap = StrokeCap.Round),
+            )
+            if (curArcSweep > 0.18f) {
+                val tipRad = Math.toRadians((arcStartDeg + sweepDeg).toDouble())
+                val tipX = cx + (arcRadius * cos(tipRad)).toFloat()
+                val tipY = cy + (arcRadius * sin(tipRad)).toFloat()
+                val wingLen = 2.9.dp.toPx() * ((curArcSweep - 0.18f) / 0.82f).coerceIn(0.4f, 1f)
+                val backRad = tipRad + Math.PI / 2.0
+                val wing1 = backRad - 0.56
+                val wing2 = backRad + 0.56
+                drawLine(
+                    color = arcColor,
+                    start = Offset(tipX, tipY),
+                    end = Offset(
+                        tipX + (wingLen * cos(wing1)).toFloat(),
+                        tipY + (wingLen * sin(wing1)).toFloat(),
+                    ),
+                    strokeWidth = arcStroke,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = arcColor,
+                    start = Offset(tipX, tipY),
+                    end = Offset(
+                        tipX + (wingLen * cos(wing2)).toFloat(),
+                        tipY + (wingLen * sin(wing2)).toFloat(),
+                    ),
+                    strokeWidth = arcStroke,
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+
+        // Rotating phone chassis + portrait miniature subtitle stack
+        drawScopeRotate(degrees = rotationDeg.value, pivot = Offset(cx, cy)) {
+            val left = cx - phoneW / 2f
+            val top = cy - phoneH / 2f
+            drawRoundRect(
+                color = colors.elevatedCard,
+                topLeft = Offset(left, top),
+                size = Size(phoneW, phoneH),
+                cornerRadius = cornerR,
+            )
+            drawRoundRect(
+                color = colors.primary,
+                topLeft = Offset(left, top),
+                size = Size(phoneW, phoneH),
+                cornerRadius = cornerR,
+                style = Stroke(width = bezelStroke),
+            )
+            // Subtle top speaker capsule so orientation reads immediately as the device turns
+            val speakerHalfW = 1.9.dp.toPx()
+            val speakerY = top + 2.2.dp.toPx()
+            drawLine(
+                color = colors.primary.copy(alpha = 0.45f),
+                start = Offset(cx - speakerHalfW, speakerY),
+                end = Offset(cx + speakerHalfW, speakerY),
+                strokeWidth = 1.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+
+            val pAlpha = portraitLinesAlpha.value.coerceIn(0f, 1f)
+            if (pAlpha > 0.02f) {
+                val lineLeft = cx - 4.0.dp.toPx()
+                val primaryBar = colors.primary.copy(alpha = 0.85f * pAlpha)
+                val mutedBar = colors.onSurfaceVariant.copy(alpha = 0.48f * pAlpha)
+                drawLine(
+                    color = primaryBar,
+                    start = Offset(lineLeft, cy - 2.6.dp.toPx()),
+                    end = Offset(cx + 4.0.dp.toPx(), cy - 2.6.dp.toPx()),
+                    strokeWidth = 1.4.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = primaryBar,
+                    start = Offset(lineLeft, cy + 0.1.dp.toPx()),
+                    end = Offset(cx + 1.8.dp.toPx(), cy + 0.1.dp.toPx()),
+                    strokeWidth = 1.4.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = mutedBar,
+                    start = Offset(lineLeft, cy + 3.4.dp.toPx()),
+                    end = Offset(cx + 3.1.dp.toPx(), cy + 3.4.dp.toPx()),
+                    strokeWidth = 1.15.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+
+        // Upright landscape two-column split preview (Irish left | English right)
+        val lAlpha = landscapeSplitAlpha.value.coerceIn(0f, 1f)
+        if (lAlpha > 0.02f) {
+            val contentLeft = cx - 6.8.dp.toPx()
+            val contentRight = cx + 8.0.dp.toPx()
+            val dividerX = cx + 1.0.dp.toPx()
+            drawLine(
+                color = colors.outlineVariant.copy(alpha = 0.9f * lAlpha),
+                start = Offset(dividerX, cy - 3.6.dp.toPx()),
+                end = Offset(dividerX, cy + 3.6.dp.toPx()),
+                strokeWidth = 0.9.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            // Left column: Irish lines + warm highlight accent
+            drawLine(
+                color = colors.primary.copy(alpha = 0.92f * lAlpha),
+                start = Offset(contentLeft, cy - 2.3.dp.toPx()),
+                end = Offset(dividerX - 1.9.dp.toPx(), cy - 2.3.dp.toPx()),
+                strokeWidth = 1.4.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = colors.primary.copy(alpha = 0.78f * lAlpha),
+                start = Offset(contentLeft, cy + 0.2.dp.toPx()),
+                end = Offset(dividerX - 3.0.dp.toPx(), cy + 0.2.dp.toPx()),
+                strokeWidth = 1.4.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = colors.secondary.copy(alpha = 0.85f * lAlpha),
+                start = Offset(contentLeft, cy + 2.7.dp.toPx()),
+                end = Offset(dividerX - 2.3.dp.toPx(), cy + 2.7.dp.toPx()),
+                strokeWidth = 1.4.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            // Right column: English side panel lines
+            drawLine(
+                color = colors.onSurfaceVariant.copy(alpha = 0.58f * lAlpha),
+                start = Offset(dividerX + 1.9.dp.toPx(), cy - 1.5.dp.toPx()),
+                end = Offset(contentRight, cy - 1.5.dp.toPx()),
+                strokeWidth = 1.2.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = colors.onSurfaceVariant.copy(alpha = 0.45f * lAlpha),
+                start = Offset(dividerX + 1.9.dp.toPx(), cy + 1.4.dp.toPx()),
+                end = Offset(contentRight - 1.4.dp.toPx(), cy + 1.4.dp.toPx()),
+                strokeWidth = 1.2.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}
+
 @Composable
 private fun IdleHeroStage(
     attribution: String,
@@ -1385,7 +1822,10 @@ private fun IdleHeroStage(
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                    .padding(
+                        horizontal = 16.dp,
+                        vertical = if (isLandscape) 6.dp else 16.dp,
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -1452,7 +1892,7 @@ private fun IdleHeroStage(
                                 modifier = Modifier
                                     .weight(0.38f)
                                     .fillMaxHeight()
-                                    .heightIn(min = 196.dp)
+                                    .heightIn(min = 160.dp)
                                     .clipToBounds()
                                     .background(colors.surfaceContainerLow),
                                 contentAlignment = Alignment.Center,
@@ -1486,7 +1926,7 @@ private fun IdleHeroStage(
                                     shape = CircleShape,
                                     border = BorderStroke(1.dp, colors.outlineVariant),
                                     shadowElevation = if (colors.isDark) 0.dp else 4.dp,
-                                    modifier = Modifier.size(84.dp),
+                                    modifier = Modifier.size(72.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         val celticEmblemDesc = appString(R.string.cd_celtic_emblem)
@@ -1496,7 +1936,7 @@ private fun IdleHeroStage(
                                                 contentDescription = celticEmblemDesc,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier
-                                                    .size(72.dp)
+                                                    .size(62.dp)
                                                     .clip(CircleShape),
                                             )
                                         } else {
@@ -1504,7 +1944,7 @@ private fun IdleHeroStage(
                                                 painter = painterResource(id = R.drawable.art_emblem_light),
                                                 contentDescription = celticEmblemDesc,
                                                 contentScale = ContentScale.Fit,
-                                                modifier = Modifier.size(54.dp),
+                                                modifier = Modifier.size(46.dp),
                                             )
                                         }
                                     }
@@ -1514,17 +1954,17 @@ private fun IdleHeroStage(
                             Column(
                                 modifier = Modifier
                                     .weight(0.62f)
-                                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                                    .padding(horizontal = 20.dp, vertical = 14.dp),
                                 horizontalAlignment = Alignment.Start,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
                                     text = welcomeHeading,
                                     inlineContent = welcomeInlineContent,
                                     fontFamily = CloisFonts.Newsreader,
-                                    fontSize = 23.sp,
+                                    fontSize = 21.sp,
                                     fontWeight = FontWeight.Medium,
-                                    lineHeight = 29.sp,
+                                    lineHeight = 26.sp,
                                     letterSpacing = (-0.2).sp,
                                     color = colors.onSurface,
                                     modifier = Modifier
@@ -1537,12 +1977,12 @@ private fun IdleHeroStage(
                                 Text(
                                     text = appString(R.string.idle_hero_body),
                                     fontFamily = CloisFonts.RedHatDisplay,
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 19.5.sp,
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
                                     color = colors.onSurfaceVariant,
                                 )
 
-                                Spacer(Modifier.height(4.dp))
+                                Spacer(Modifier.height(2.dp))
 
                                 LongHoldTooltip(text = appString(R.string.tooltip_listen_live)) {
                                     Button(
@@ -1552,11 +1992,11 @@ private fun IdleHeroStage(
                                             containerColor = colors.primary,
                                             contentColor = colors.onPrimary,
                                         ),
-                                        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 12.dp),
+                                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
                                         elevation = ButtonDefaults.buttonElevation(
                                             defaultElevation = if (colors.isDark) 0.dp else 2.dp,
                                         ),
-                                        modifier = Modifier.heightIn(min = 48.dp),
+                                        modifier = Modifier.heightIn(min = 44.dp),
                                     ) {
                                         Icon(
                                             imageVector = CloisIcons.PlayArrow,
@@ -1743,9 +2183,15 @@ private fun IdleHeroStage(
                 onAsrCenterLocatedInRoot = { xInRootPx ->
                     asrCenterXInRootPx = xInRootPx
                 },
+                compact = isLandscape,
                 modifier = Modifier
                     .onSizeChanged { footerHeightPx = it.height }
-                    .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+                    .padding(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = if (isLandscape) 0.dp else 6.dp,
+                        bottom = if (isLandscape) 2.dp else 10.dp,
+                    ),
             )
         }
 
@@ -1766,7 +2212,12 @@ private fun IdleHeroStage(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(bottom = with(density) { (footerHeightPx.toDp() + 2.dp).coerceAtLeast(38.dp) }),
+                .padding(
+                    bottom = with(density) {
+                        (footerHeightPx.toDp() + 2.dp)
+                            .coerceAtLeast(if (isLandscape) 20.dp else 38.dp)
+                    },
+                ),
         ) {
             val tooltipWidthPx = with(density) { 248.dp.roundToPx() }
             val sideMarginPx = with(density) { 16.dp.roundToPx() }
@@ -1846,17 +2297,20 @@ private fun AttributionWithAsrTooltip(
     isTooltipOpen: Boolean,
     onToggleTooltip: () -> Unit,
     onAsrCenterLocatedInRoot: (Float) -> Unit,
+    compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = CloisTheme.colors
     val asrIndex = remember(attribution) { attribution.indexOf("ASR") }
     val mutedColor = colors.onSurfaceVariant.copy(alpha = 0.78f)
+    val fontSize = if (compact) 10.sp else 11.sp
+    val rowVerticalPadding = if (compact) 1.dp else 4.dp
 
     if (asrIndex < 0) {
         Text(
             text = attribution,
             fontFamily = CloisFonts.RedHatDisplay,
-            fontSize = 11.sp,
+            fontSize = fontSize,
             color = mutedColor,
             textAlign = TextAlign.Center,
             maxLines = 1,
@@ -1880,13 +2334,13 @@ private fun AttributionWithAsrTooltip(
                 indication = null,
                 onClick = onToggleTooltip,
             )
-            .padding(vertical = 4.dp),
+            .padding(vertical = rowVerticalPadding),
     ) {
         if (prefix.isNotEmpty()) {
             Text(
                 text = prefix,
                 fontFamily = CloisFonts.RedHatDisplay,
-                fontSize = 11.sp,
+                fontSize = fontSize,
                 color = mutedColor,
                 maxLines = 1,
                 softWrap = false,
@@ -1895,7 +2349,7 @@ private fun AttributionWithAsrTooltip(
         Text(
             text = "ASR",
             fontFamily = CloisFonts.RedHatDisplay,
-            fontSize = 11.sp,
+            fontSize = fontSize,
             fontWeight = FontWeight.SemiBold,
             color = if (isTooltipOpen) colors.primary else colors.onSurfaceVariant,
             maxLines = 1,
@@ -1924,7 +2378,7 @@ private fun AttributionWithAsrTooltip(
             Text(
                 text = suffix,
                 fontFamily = CloisFonts.RedHatDisplay,
-                fontSize = 11.sp,
+                fontSize = fontSize,
                 color = mutedColor,
                 maxLines = 1,
                 softWrap = false,

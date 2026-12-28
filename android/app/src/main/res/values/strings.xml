@@ -87,6 +87,10 @@
     <string name="hint_double_tap_replay">Double-tap to replay</string>
     <string name="hint_tap_any_word">Tap any word</string>
     <string name="hint_replay_line">Replay line</string>
+    <string name="hint_rotate_landscape_title">Rotate for landscape view</string>
+    <string name="hint_rotate_landscape_subtitle">Side-by-side Irish &amp; English subtitles</string>
+    <string name="cd_dismiss_rotate_hint">Dismiss rotation hint</string>
+    <string name="cd_rotate_device_animation">Rotate device sideways for landscape view</string>
     <string name="label_music">Ceol / Music</string>
     <string name="label_spoken_english">Spoken English</string>
     <string name="cd_music_harp">Celtic harp and Atlantic soundwaves illustration</string>
@@ -171,7 +175,7 @@
     <string name="settings_waveforms_on">Animate speech &amp; music waves on cards</string>
     <string name="settings_waveforms_off">Static — keep card waveforms still</string>
     <string name="settings_hints_title">Gesture hints</string>
-    <string name="settings_hints_on">Show card tap &amp; replay hints</string>
+    <string name="settings_hints_on">Show card tap, replay &amp; rotate hints</string>
     <string name="settings_hints_off">Hidden — toggle on to show card hints</string>
     <string name="settings_licenses_title">Open Source Licenses</string>
     <string name="settings_licenses_subtitle">v%1$s · Apache 2.0 &amp; OFL fonts</string>

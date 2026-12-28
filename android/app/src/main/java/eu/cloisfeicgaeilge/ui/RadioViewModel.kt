@@ -95,6 +95,7 @@ data class RadioUiState(
     val inspectedWord: InspectedWord? = null,
     val inspectedCardKey: String? = null,
     val coachHintsDismissed: Boolean = false,
+    val landscapeHintDismissed: Boolean = false,
     val coachHintsUnlocked: Boolean = false,
     val coachHintStep: Int = 0,
     val wordHighlightingEnabled: Boolean = true,
@@ -143,6 +144,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             themeMode = loadSavedThemeMode(),
             abairQuota = loadCachedAbairQuota(),
             coachHintsDismissed = prefs.getBoolean(KEY_COACH_HINTS_DISMISSED, false),
+            landscapeHintDismissed = prefs.getBoolean(KEY_LANDSCAPE_HINT_DISMISSED, false),
             coachHintsUnlocked = true,
             wordHighlightingEnabled = prefs.getBoolean(KEY_WORD_HIGHLIGHTING, true),
             animateWaveforms = prefs.getBoolean(KEY_ANIMATE_WAVEFORMS, true),
@@ -1007,10 +1009,25 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(coachHintsDismissed = true, coachHintStep = 0) }
     }
 
+    fun dismissLandscapeHint() {
+        if (_uiState.value.landscapeHintDismissed) return
+        prefs.edit().putBoolean(KEY_LANDSCAPE_HINT_DISMISSED, true).apply()
+        _uiState.update { it.copy(landscapeHintDismissed = true) }
+    }
+
     fun setCoachHintsEnabled(enabled: Boolean) {
         if (enabled) {
-            prefs.edit().putBoolean(KEY_COACH_HINTS_DISMISSED, false).apply()
-            _uiState.update { it.copy(coachHintsDismissed = false, coachHintStep = 0) }
+            prefs.edit()
+                .putBoolean(KEY_COACH_HINTS_DISMISSED, false)
+                .putBoolean(KEY_LANDSCAPE_HINT_DISMISSED, false)
+                .apply()
+            _uiState.update {
+                it.copy(
+                    coachHintsDismissed = false,
+                    landscapeHintDismissed = false,
+                    coachHintStep = 0,
+                )
+            }
         } else {
             dismissCoachHints()
         }
@@ -2242,6 +2259,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_CACHED_QUOTA_LEFT_MIN = "cached_quota_left_min"
         private const val KEY_CACHED_QUOTA_UPDATED_AT = "cached_quota_updated_at"
         private const val KEY_COACH_HINTS_DISMISSED = "coach_hints_dismissed"
+        private const val KEY_LANDSCAPE_HINT_DISMISSED = "landscape_hint_dismissed"
         private const val KEY_WORD_HIGHLIGHTING = "word_highlighting_enabled"
         private const val KEY_ANIMATE_WAVEFORMS = "animate_waveforms_enabled"
         private const val KEY_ENGLISH_MODE = "english_display_mode"
