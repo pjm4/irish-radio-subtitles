@@ -152,6 +152,7 @@ private fun sampleLiveState(
 private fun PreviewHost(
     themeMode: AppThemeMode,
     state: RadioUiState,
+    initialLandscapeTranslationOpen: Boolean? = null,
 ) {
     CloisFeicGaeilgeTheme(themeMode = themeMode) {
         MainScreenContent(
@@ -177,6 +178,7 @@ private fun PreviewHost(
             onToggleAnimateWaveforms = {},
             onToggleCoachHints = {},
             onRefreshQuota = {},
+            initialLandscapeTranslationOpen = initialLandscapeTranslationOpen,
         )
     }
 }
@@ -203,6 +205,52 @@ fun PreviewLiveLight() {
 @Composable
 fun PreviewLiveDark() {
     PreviewHost(themeMode = AppThemeMode.DARK, state = sampleLiveState(withInspector = false))
+}
+
+@Preview(name = "Landscape Live (EN Open) — Aran Linen", widthDp = 844, heightDp = 390, showBackground = true)
+@Composable
+fun PreviewLandscapeLiveOpenLight() {
+    PreviewHost(
+        themeMode = AppThemeMode.LIGHT,
+        state = sampleLiveState(withInspector = false),
+        initialLandscapeTranslationOpen = true,
+    )
+}
+
+@Preview(name = "Landscape Live (EN Open) — Gaeltacht Night", widthDp = 844, heightDp = 390, showBackground = true)
+@Composable
+fun PreviewLandscapeLiveOpenDark() {
+    PreviewHost(
+        themeMode = AppThemeMode.DARK,
+        state = sampleLiveState(withInspector = false),
+        initialLandscapeTranslationOpen = true,
+    )
+}
+
+@Preview(name = "Landscape Live (EN Closed) — Aran Linen", widthDp = 844, heightDp = 390, showBackground = true)
+@Composable
+fun PreviewLandscapeLiveClosedLight() {
+    PreviewHost(
+        themeMode = AppThemeMode.LIGHT,
+        state = sampleLiveState(withInspector = false),
+        initialLandscapeTranslationOpen = false,
+    )
+}
+
+@Preview(name = "Landscape Music Break — Aran Linen", widthDp = 844, heightDp = 390, showBackground = true)
+@Composable
+fun PreviewLandscapeMusicBreakLight() {
+    PreviewHost(
+        themeMode = AppThemeMode.LIGHT,
+        state = sampleLiveState(musicBreak = true),
+        initialLandscapeTranslationOpen = true,
+    )
+}
+
+@Preview(name = "Landscape Idle — Aran Linen", widthDp = 844, heightDp = 390, showBackground = true)
+@Composable
+fun PreviewLandscapeIdleLight() {
+    PreviewHost(themeMode = AppThemeMode.LIGHT, state = RadioUiState())
 }
 
 @Preview(name = "Word Inspector Sheet — Aran Linen", widthDp = 390, heightDp = 300, showBackground = true)

@@ -9,12 +9,15 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -30,6 +33,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -122,6 +126,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -332,17 +337,36 @@ internal fun SubtitleEditorialStream(
     onCardDoubleTap: (DisplayCard) -> Unit,
     onWordClick: (DisplayCard, String) -> Unit,
     onPhraseNoteClick: (DisplayCard, String) -> Unit,
+    isLandscape: Boolean = false,
+    landscapeTranslationOpen: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val colors = CloisTheme.colors
     val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    var streamWidthPx by remember { mutableIntStateOf(0) }
     val activeCardIndex = remember(cards, activeCardKey) {
         if (activeCardKey == null) -1 else cards.indexOfFirst { it.key == activeCardKey }
     }
+    val centerSingleMusicCard = cards.size == 1 &&
+        cards.first().isMusicGroup &&
+        !isQuotaExhausted
     val extraCenterSlackDp = with(density) {
         (visibleStreamHeightPx * 0.42f).toDp().coerceAtLeast(130.dp)
     }
-    val listBottomPaddingDp = transportReserveDp + extraCenterSlackDp
+    val listBottomPaddingDp = if (centerSingleMusicCard) {
+        transportReserveDp
+    } else {
+        transportReserveDp + extraCenterSlackDp
+    }
+    val fallbackStreamWidthDp = (configuration.screenWidthDp.dp - 32.dp).coerceAtLeast(320.dp)
+    val measuredStreamWidthDp = if (streamWidthPx > 0) {
+        with(density) { streamWidthPx.toDp() }
+    } else {
+        fallbackStreamWidthDp
+    }
+    val landscapeEnglishColumnWidthDp = ((measuredStreamWidthDp - 40.dp) * 0.42f)
+        .coerceIn(190.dp, 360.dp)
 
     val frontierUtcMs = remember(syncedUtcMs, player.bufferEndUtcMs, player.bufferStartUtcMs) {
         val bufFrontier = if (player.bufferEndUtcMs > 0L) {
@@ -356,7 +380,10 @@ internal fun SubtitleEditorialStream(
 
     Box(
         modifier = modifier
-            .onSizeChanged { onContainerHeightChanged(it.height) },
+            .onSizeChanged {
+                streamWidthPx = it.width
+                onContainerHeightChanged(it.height)
+            },
     ) {
         LazyColumn(
             state = listState,
@@ -365,7 +392,11 @@ internal fun SubtitleEditorialStream(
                 top = topContentPaddingDp,
                 bottom = listBottomPaddingDp,
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = if (centerSingleMusicCard) {
+                Arrangement.Center
+            } else {
+                Arrangement.spacedBy(if (isLandscape) 10.dp else 12.dp)
+            },
         ) {
             itemsIndexed(items = cards, key = { _, card -> card.key }) { index, card ->
                 val isActive = card.key == activeCardKey
@@ -413,6 +444,9 @@ internal fun SubtitleEditorialStream(
                     animateWaveforms = animateWaveforms,
                     gestureHintsEnabled = gestureHintsEnabled,
                     inspectedWord = cardInspectedWord,
+                    isLandscape = isLandscape,
+                    landscapeTranslationOpen = landscapeTranslationOpen,
+                    landscapeEnglishColumnWidthDp = landscapeEnglishColumnWidthDp,
                     onCardTap = { onCardTap(card) },
                     onCardDoubleTap = { onCardDoubleTap(card) },
                     onWordClick = { word -> onWordClick(card, word) },
@@ -426,7 +460,7 @@ internal fun SubtitleEditorialStream(
             }
         }
 
-        // Subtle top fade so scrolled cards tuck smoothly beneath the Station Hero Strip
+        // Subtle top fade so scrolled cards tuck smoothly beneath the top edge
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -442,6 +476,24 @@ internal fun SubtitleEditorialStream(
                     ),
                 ),
         )
+
+        if (isLandscape) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(14.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.55f to colors.surface.copy(alpha = 0.72f),
+                                1.0f to colors.surface,
+                            ),
+                        ),
+                    ),
+            )
+        }
     }
 }
 
@@ -459,6 +511,9 @@ private fun EditorialSubtitleCard(
     animateWaveforms: Boolean,
     gestureHintsEnabled: Boolean,
     inspectedWord: InspectedWord?,
+    isLandscape: Boolean = false,
+    landscapeTranslationOpen: Boolean = true,
+    landscapeEnglishColumnWidthDp: Dp = 280.dp,
     onCardTap: () -> Unit,
     onCardDoubleTap: () -> Unit,
     onWordClick: (String) -> Unit,
@@ -492,7 +547,7 @@ private fun EditorialSubtitleCard(
     if (card.isMissedGap) {
         MissedAudioEditorialCard(
             card = card,
-            englishMode = englishMode,
+            showEnglish = if (isLandscape) landscapeTranslationOpen else englishMode != EnglishDisplayMode.HIDE,
             modifier = depthModifier,
         )
         return
@@ -505,6 +560,7 @@ private fun EditorialSubtitleCard(
             isPlaying = isPlaying,
             animateWaveforms = animateWaveforms,
             showExpandedArtwork = showExpandedMusicArtwork,
+            isLandscape = isLandscape,
             onCardTap = onCardTap,
             onCardDoubleTap = onCardDoubleTap,
             modifier = depthModifier,
@@ -540,16 +596,20 @@ private fun EditorialSubtitleCard(
         card.primarySegment.id > 0 -> "#${card.primarySegment.id} · $timeLabel"
         else -> timeLabel
     }
+    val timings = remember(card.primarySegment) { computeWordTimings(card.primarySegment) }
+    val turnSlices = remember(card.primarySegment, timings.size) {
+        buildSpeakerTurnSlices(timings.size, card.primarySegment.speakerTurns)
+    }
 
     Surface(
         color = cardBg,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(if (isLandscape) 22.dp else 24.dp),
         border = BorderStroke(1.dp, cardBorder),
         shadowElevation = cardShadow,
         modifier = Modifier
             .fillMaxWidth()
             .then(depthModifier)
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(if (isLandscape) 22.dp else 24.dp))
             .combinedClickable(
                 onClick = onCardTap,
                 onDoubleClick = onCardDoubleTap,
@@ -560,9 +620,21 @@ private fun EditorialSubtitleCard(
                 .fillMaxWidth()
                 .padding(
                     horizontal = if (isActive) 20.dp else 16.dp,
-                    vertical = if (isActive) 18.dp else 14.dp,
+                    vertical = when {
+                        isLandscape && isActive -> 15.dp
+                        isLandscape -> 12.dp
+                        isActive -> 18.dp
+                        else -> 14.dp
+                    },
                 ),
-            verticalArrangement = Arrangement.spacedBy(if (isActive) 14.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(
+                when {
+                    isLandscape && isActive -> 10.dp
+                    isLandscape -> 7.dp
+                    isActive -> 14.dp
+                    else -> 10.dp
+                },
+            ),
         ) {
             // Card Header
             Row(
@@ -577,7 +649,7 @@ private fun EditorialSubtitleCard(
                     Text(
                         text = metaPrefix,
                         fontFamily = CloisFonts.RedditMono,
-                        fontSize = 12.sp,
+                        fontSize = if (isLandscape) 11.5.sp else 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = if (isActive) colors.primary else colors.onSurfaceVariant,
                     )
@@ -607,7 +679,7 @@ private fun EditorialSubtitleCard(
                     }
                 }
 
-                if (gestureHintsEnabled) {
+                if (gestureHintsEnabled && !isLandscape) {
                     if (isActive) {
                         val activeHint = if (card.primarySegment.id > 0 && card.primarySegment.id % 4 == 0) {
                             "Double-tap to replay"
@@ -644,81 +716,243 @@ private fun EditorialSubtitleCard(
                 }
             }
 
-            // Kinetic Irish Transcript (uniform weight & horizontal padding — zero line-wrap jitter)
-            val timings = remember(card.primarySegment) { computeWordTimings(card.primarySegment) }
-            val turnSlices = remember(card.primarySegment, timings.size) {
-                buildSpeakerTurnSlices(timings.size, card.primarySegment.speakerTurns)
-            }
-            val fontSizeSp = if (isActive) 19.5.sp else 16.sp
-            val lineHeightSp = if (isActive) 26.sp else 23.sp
-            if (turnSlices.size >= 2) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+            if (isLandscape) {
+                val density = LocalDensity.current
+                val hasEnglishContent = card.primarySegment.en.isNotBlank() ||
+                    (isActive && card.primarySegment.notes.isNotEmpty())
+                val showEnglishSide = landscapeTranslationOpen && hasEnglishContent
+                val targetEnglishWidthPx = with(density) { landscapeEnglishColumnWidthDp.toPx() }
+                var rightPaneWidthPx by remember(card.key) {
+                    mutableIntStateOf(if (showEnglishSide) targetEnglishWidthPx.roundToInt() else 0)
+                }
+
+                LaunchedEffect(showEnglishSide) {
+                    if (!showEnglishSide) {
+                        delay(200)
+                        rightPaneWidthPx = 0
+                    }
+                }
+
+                val leftEndPadding by animateDpAsState(
+                    targetValue = if (showEnglishSide) 16.dp else 0.dp,
+                    animationSpec = tween(durationMillis = if (showEnglishSide) 240 else 160),
+                    label = "landscapeIrishEndPadding",
+                )
+                val dividerColor = colors.outlineVariant.copy(alpha = if (isActive) 0.72f else 0.45f)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .drawBehind {
+                            if (rightPaneWidthPx > 4) {
+                                val dividerX = (size.width - rightPaneWidthPx.toFloat())
+                                    .coerceIn(0f, size.width)
+                                val alphaFactor = (rightPaneWidthPx.toFloat() / targetEnglishWidthPx.coerceAtLeast(1f))
+                                    .coerceIn(0f, 1f)
+                                drawLine(
+                                    color = dividerColor.copy(alpha = dividerColor.alpha * alphaFactor),
+                                    start = Offset(dividerX, 2.dp.toPx()),
+                                    end = Offset(dividerX, size.height - 2.dp.toPx()),
+                                    strokeWidth = 1.dp.toPx(),
+                                )
+                            }
+                        },
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    turnSlices.forEachIndexed { sliceIdx, slice ->
-                        val firstWt = timings[slice.startWordIndex]
-                        val lastWt = timings[slice.endWordIndexExclusive - 1]
-                        val isLeadInTurn = sliceIdx == 0 &&
-                            firstWt.startUtcMs <= card.startUtcMs + 100L &&
-                            syncedUtcMs >= card.startUtcMs - 400L &&
-                            syncedUtcMs < firstWt.startUtcMs
-                        val isTurnActive = wordHighlightingEnabled && isActive && (
-                            (syncedUtcMs >= firstWt.startUtcMs &&
-                                (syncedUtcMs < lastWt.endUtcMs ||
-                                    (sliceIdx == turnSlices.lastIndex && syncedUtcMs <= lastWt.endUtcMs))) ||
-                                isLeadInTurn
-                            )
-                        val baseRailColor = when (slice.speaker % 3) {
-                            0 -> colors.primary
-                            1 -> colors.secondary
-                            else -> colors.outline
-                        }
-                        val railAlpha by animateFloatAsState(
-                            targetValue = when {
-                                isTurnActive -> 0.95f
-                                isActive -> 0.42f
-                                else -> 0.28f
-                            },
-                            animationSpec = tween(durationMillis = 120),
-                            label = "speakerRailAlpha",
-                        )
-                        val railColor = baseRailColor.copy(alpha = railAlpha)
-                        WordFlowBlock(
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = leftEndPadding),
+                    ) {
+                        IrishTranscriptContent(
                             timings = timings,
-                            startIndex = slice.startWordIndex,
-                            endIndexExclusive = slice.endWordIndexExclusive,
+                            turnSlices = turnSlices,
                             cardStartUtcMs = card.startUtcMs,
                             syncedUtcMs = syncedUtcMs,
                             isActive = isActive,
                             wordHighlightingEnabled = wordHighlightingEnabled,
                             inspectedWord = inspectedWord,
-                            fontSizeSp = fontSizeSp,
-                            lineHeightSp = lineHeightSp,
+                            fontSizeSp = if (isActive) 22.sp else 17.sp,
+                            lineHeightSp = if (isActive) 30.sp else 24.sp,
                             onWordClick = onWordClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .drawBehind {
-                                    val barW = 2.5.dp.toPx()
-                                    val vInset = 3.dp.toPx()
-                                    val barH = (size.height - vInset * 2f).coerceAtLeast(barW * 2f)
-                                    drawRoundRect(
-                                        color = railColor,
-                                        topLeft = Offset(0f, vInset),
-                                        size = Size(barW, barH),
-                                        cornerRadius = CornerRadius(barW / 2f, barW / 2f),
-                                    )
-                                }
-                                .padding(start = 10.dp),
                         )
+                    }
+
+                    AnimatedVisibility(
+                        visible = showEnglishSide,
+                        enter = expandHorizontally(
+                            animationSpec = tween(
+                                durationMillis = 260,
+                                easing = CubicBezierEasing(0.2f, 0f, 0f, 1f),
+                            ),
+                            expandFrom = Alignment.Start,
+                        ) + fadeIn(animationSpec = tween(durationMillis = 200, delayMillis = 40)),
+                        exit = shrinkHorizontally(
+                            animationSpec = tween(
+                                durationMillis = 180,
+                                easing = CubicBezierEasing(0.3f, 0f, 1f, 1f),
+                            ),
+                            shrinkTowards = Alignment.Start,
+                        ) + fadeOut(animationSpec = tween(durationMillis = 110)),
+                        modifier = Modifier.onSizeChanged { rightPaneWidthPx = it.width },
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .width(landscapeEnglishColumnWidthDp)
+                                .padding(start = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (card.primarySegment.en.isNotBlank()) {
+                                Text(
+                                    text = card.primarySegment.en,
+                                    fontFamily = CloisFonts.RedHatDisplay,
+                                    fontSize = if (isActive) 16.5.sp else 14.sp,
+                                    lineHeight = if (isActive) 23.5.sp else 20.sp,
+                                    color = if (isActive) {
+                                        colors.onSurfaceVariant
+                                    } else {
+                                        colors.onSurfaceVariant.copy(alpha = 0.82f)
+                                    },
+                                )
+                            }
+                            if (card.primarySegment.notes.isNotEmpty() && isActive) {
+                                PhraseNoteChips(
+                                    notes = card.primarySegment.notes,
+                                    onPhraseNoteClick = onPhraseNoteClick,
+                                )
+                            }
+                        }
                     }
                 }
             } else {
+                // Kinetic Irish Transcript (uniform weight & horizontal padding — zero line-wrap jitter)
+                IrishTranscriptContent(
+                    timings = timings,
+                    turnSlices = turnSlices,
+                    cardStartUtcMs = card.startUtcMs,
+                    syncedUtcMs = syncedUtcMs,
+                    isActive = isActive,
+                    wordHighlightingEnabled = wordHighlightingEnabled,
+                    inspectedWord = inspectedWord,
+                    fontSizeSp = if (isActive) 19.5.sp else 16.sp,
+                    lineHeightSp = if (isActive) 26.sp else 23.sp,
+                    onWordClick = onWordClick,
+                )
+
+                // English Translation Block
+                if (englishMode != EnglishDisplayMode.HIDE && card.primarySegment.en.isNotBlank()) {
+                    var revealBlurred by remember(card.key) { mutableStateOf(false) }
+                    val isBlurredNow = englishMode == EnglishDisplayMode.BLUR && !revealBlurred
+                    val blurRadius by animateDpAsState(
+                        targetValue = if (isBlurredNow) 6.dp else 0.dp,
+                        animationSpec = tween(durationMillis = 180),
+                        label = "enBlurRadius",
+                    )
+                    val fallbackBlurAlpha by animateFloatAsState(
+                        targetValue = if (isBlurredNow) 0.14f else 1f,
+                        animationSpec = tween(durationMillis = 180),
+                        label = "enBlurAlpha",
+                    )
+                    val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
+                    } else {
+                        Modifier.alpha(fallbackBlurAlpha)
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (englishMode == EnglishDisplayMode.BLUR) {
+                                    Modifier.clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) { revealBlurred = !revealBlurred }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = colors.outlineVariant.copy(alpha = if (isActive) 0.72f else 0.45f),
+                        )
+                        Text(
+                            text = card.primarySegment.en,
+                            fontFamily = CloisFonts.RedHatDisplay,
+                            fontSize = if (isActive) 15.sp else 13.5.sp,
+                            lineHeight = if (isActive) 22.sp else 19.5.sp,
+                            color = if (isActive) colors.onSurfaceVariant else colors.onSurfaceVariant.copy(alpha = 0.85f),
+                            modifier = blurModifier,
+                        )
+                    }
+                }
+
+                // Idiom & Phrase Callout Chips
+                if (card.primarySegment.notes.isNotEmpty() && isActive) {
+                    PhraseNoteChips(
+                        notes = card.primarySegment.notes,
+                        onPhraseNoteClick = onPhraseNoteClick,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IrishTranscriptContent(
+    timings: List<WordTiming>,
+    turnSlices: List<eu.cloisfeicgaeilge.data.SpeakerTurnSlice>,
+    cardStartUtcMs: Long,
+    syncedUtcMs: Long,
+    isActive: Boolean,
+    wordHighlightingEnabled: Boolean,
+    inspectedWord: InspectedWord?,
+    fontSizeSp: androidx.compose.ui.unit.TextUnit,
+    lineHeightSp: androidx.compose.ui.unit.TextUnit,
+    onWordClick: (String) -> Unit,
+) {
+    val colors = CloisTheme.colors
+    if (turnSlices.size >= 2) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            turnSlices.forEachIndexed { sliceIdx, slice ->
+                val firstWt = timings[slice.startWordIndex]
+                val lastWt = timings[slice.endWordIndexExclusive - 1]
+                val isLeadInTurn = sliceIdx == 0 &&
+                    firstWt.startUtcMs <= cardStartUtcMs + 100L &&
+                    syncedUtcMs >= cardStartUtcMs - 400L &&
+                    syncedUtcMs < firstWt.startUtcMs
+                val isTurnActive = wordHighlightingEnabled && isActive && (
+                    (syncedUtcMs >= firstWt.startUtcMs &&
+                        (syncedUtcMs < lastWt.endUtcMs ||
+                            (sliceIdx == turnSlices.lastIndex && syncedUtcMs <= lastWt.endUtcMs))) ||
+                        isLeadInTurn
+                    )
+                val baseRailColor = when (slice.speaker % 3) {
+                    0 -> colors.primary
+                    1 -> colors.secondary
+                    else -> colors.outline
+                }
+                val railAlpha by animateFloatAsState(
+                    targetValue = when {
+                        isTurnActive -> 0.95f
+                        isActive -> 0.42f
+                        else -> 0.28f
+                    },
+                    animationSpec = tween(durationMillis = 120),
+                    label = "speakerRailAlpha",
+                )
+                val railColor = baseRailColor.copy(alpha = railAlpha)
                 WordFlowBlock(
                     timings = timings,
-                    startIndex = 0,
-                    endIndexExclusive = timings.size,
-                    cardStartUtcMs = card.startUtcMs,
+                    startIndex = slice.startWordIndex,
+                    endIndexExclusive = slice.endWordIndexExclusive,
+                    cardStartUtcMs = cardStartUtcMs,
                     syncedUtcMs = syncedUtcMs,
                     isActive = isActive,
                     wordHighlightingEnabled = wordHighlightingEnabled,
@@ -726,96 +960,79 @@ private fun EditorialSubtitleCard(
                     fontSizeSp = fontSizeSp,
                     lineHeightSp = lineHeightSp,
                     onWordClick = onWordClick,
-                )
-            }
-
-            // English Translation Block
-            if (englishMode != EnglishDisplayMode.HIDE && card.primarySegment.en.isNotBlank()) {
-                var revealBlurred by remember(card.key) { mutableStateOf(false) }
-                val isBlurredNow = englishMode == EnglishDisplayMode.BLUR && !revealBlurred
-                val blurRadius by animateDpAsState(
-                    targetValue = if (isBlurredNow) 6.dp else 0.dp,
-                    animationSpec = tween(durationMillis = 180),
-                    label = "enBlurRadius",
-                )
-                val fallbackBlurAlpha by animateFloatAsState(
-                    targetValue = if (isBlurredNow) 0.14f else 1f,
-                    animationSpec = tween(durationMillis = 180),
-                    label = "enBlurAlpha",
-                )
-                val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier
-                } else {
-                    Modifier.alpha(fallbackBlurAlpha)
-                }
-
-                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(
-                            if (englishMode == EnglishDisplayMode.BLUR) {
-                                Modifier.clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) { revealBlurred = !revealBlurred }
-                            } else {
-                                Modifier
-                            },
-                        ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .drawBehind {
+                            val barW = 2.5.dp.toPx()
+                            val vInset = 3.dp.toPx()
+                            val barH = (size.height - vInset * 2f).coerceAtLeast(barW * 2f)
+                            drawRoundRect(
+                                color = railColor,
+                                topLeft = Offset(0f, vInset),
+                                size = Size(barW, barH),
+                                cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+                            )
+                        }
+                        .padding(start = 10.dp),
+                )
+            }
+        }
+    } else {
+        WordFlowBlock(
+            timings = timings,
+            startIndex = 0,
+            endIndexExclusive = timings.size,
+            cardStartUtcMs = cardStartUtcMs,
+            syncedUtcMs = syncedUtcMs,
+            isActive = isActive,
+            wordHighlightingEnabled = wordHighlightingEnabled,
+            inspectedWord = inspectedWord,
+            fontSizeSp = fontSizeSp,
+            lineHeightSp = lineHeightSp,
+            onWordClick = onWordClick,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PhraseNoteChips(
+    notes: List<String>,
+    onPhraseNoteClick: (String) -> Unit,
+) {
+    val colors = CloisTheme.colors
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        notes.forEach { note ->
+            Surface(
+                color = colors.idiomChipBg,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, colors.idiomChipBorder),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onPhraseNoteClick(note) },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = colors.outlineVariant.copy(alpha = if (isActive) 0.72f else 0.45f),
+                    Icon(
+                        imageVector = CloisIcons.LightbulbOutlined,
+                        contentDescription = null,
+                        tint = colors.secondary,
+                        modifier = Modifier.size(15.dp),
                     )
                     Text(
-                        text = card.primarySegment.en,
+                        text = note,
                         fontFamily = CloisFonts.RedHatDisplay,
-                        fontSize = if (isActive) 15.sp else 13.5.sp,
-                        lineHeight = if (isActive) 22.sp else 19.5.sp,
-                        color = if (isActive) colors.onSurfaceVariant else colors.onSurfaceVariant.copy(alpha = 0.85f),
-                        modifier = blurModifier,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        lineHeight = 17.sp,
+                        color = colors.onSecondaryContainer,
                     )
-                }
-            }
-
-            // Idiom & Phrase Callout Chips
-            if (card.primarySegment.notes.isNotEmpty() && isActive) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    card.primarySegment.notes.forEach { note ->
-                        Surface(
-                            color = colors.idiomChipBg,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, colors.idiomChipBorder),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { onPhraseNoteClick(note) },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = CloisIcons.LightbulbOutlined,
-                                    contentDescription = null,
-                                    tint = colors.secondary,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Text(
-                                    text = note,
-                                    fontFamily = CloisFonts.RedHatDisplay,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    lineHeight = 17.sp,
-                                    color = colors.onSecondaryContainer,
-                                )
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -1043,6 +1260,7 @@ private fun MusicBreakEditorialCard(
     isPlaying: Boolean,
     animateWaveforms: Boolean,
     showExpandedArtwork: Boolean,
+    isLandscape: Boolean = false,
     onCardTap: () -> Unit,
     onCardDoubleTap: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1054,7 +1272,7 @@ private fun MusicBreakEditorialCard(
     if (showExpandedArtwork && !isEnglish) {
         Surface(
             color = colors.elevatedCard,
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(if (isLandscape) 22.dp else 24.dp),
             border = BorderStroke(
                 1.dp,
                 if (isActive) colors.primary.copy(alpha = 0.34f) else colors.outlineVariant,
@@ -1062,74 +1280,145 @@ private fun MusicBreakEditorialCard(
             shadowElevation = if (colors.isDark) 0.dp else 2.dp,
             modifier = modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(if (isLandscape) 22.dp else 24.dp))
                 .combinedClickable(
                     onClick = onCardTap,
                     onDoubleClick = onCardDoubleTap,
                 ),
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Image(
-                    painter = painterResource(id = musicHarpRes()),
-                    contentDescription = "Celtic harp and Atlantic soundwaves illustration",
-                    contentScale = ContentScale.Crop,
+            if (isLandscape) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(148.dp),
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                        .height(IntrinsicSize.Min),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    Image(
+                        painter = painterResource(id = musicHarpRes()),
+                        contentDescription = "Celtic harp and Atlantic soundwaves illustration",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(204.dp)
+                            .fillMaxHeight(),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Icon(
-                                imageVector = CloisIcons.MusicNote,
-                                contentDescription = null,
-                                tint = colors.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = musicLabel,
-                                fontFamily = CloisFonts.RedHatDisplay,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.primary,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = CloisIcons.MusicNote,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = musicLabel,
+                                    fontFamily = CloisFonts.RedHatDisplay,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.primary,
+                                )
+                            }
+                            MusicMirroredWave(
+                                animate = animateWaveforms && isActive && isPlaying,
+                                muted = !isActive,
+                                barCount = 11,
+                                maxHeight = 26.dp,
+                                barWidth = 2.6.dp,
+                                barSpacing = 2.8.dp,
                             )
                         }
-                        MusicMirroredWave(
-                            animate = animateWaveforms && isActive && isPlaying,
-                            muted = !isActive,
-                            barCount = 11,
-                            maxHeight = 28.dp,
-                            barWidth = 2.6.dp,
-                            barSpacing = 2.8.dp,
+                        Text(
+                            text = "Fotheidil ar sos",
+                            fontFamily = CloisFonts.Newsreader,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Medium,
+                            lineHeight = 28.sp,
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = "Subtitles paused while music plays. Speech transcription resumes automatically when the presenter returns.",
+                            fontFamily = CloisFonts.RedHatDisplay,
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.5.sp,
+                            color = colors.onSurfaceVariant,
                         )
                     }
-                    Text(
-                        text = "Fotheidil ar sos",
-                        fontFamily = CloisFonts.Newsreader,
-                        fontSize = 23.sp,
-                        fontWeight = FontWeight.Medium,
-                        lineHeight = 30.sp,
-                        color = colors.onSurface,
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Image(
+                        painter = painterResource(id = musicHarpRes()),
+                        contentDescription = "Celtic harp and Atlantic soundwaves illustration",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(148.dp),
                     )
-                    Text(
-                        text = "Subtitles paused while music plays. Speech transcription resumes automatically when the presenter returns.",
-                        fontFamily = CloisFonts.RedHatDisplay,
-                        fontSize = 14.sp,
-                        lineHeight = 20.5.sp,
-                        color = colors.onSurfaceVariant,
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = CloisIcons.MusicNote,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = musicLabel,
+                                    fontFamily = CloisFonts.RedHatDisplay,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.primary,
+                                )
+                            }
+                            MusicMirroredWave(
+                                animate = animateWaveforms && isActive && isPlaying,
+                                muted = !isActive,
+                                barCount = 11,
+                                maxHeight = 28.dp,
+                                barWidth = 2.6.dp,
+                                barSpacing = 2.8.dp,
+                            )
+                        }
+                        Text(
+                            text = "Fotheidil ar sos",
+                            fontFamily = CloisFonts.Newsreader,
+                            fontSize = 23.sp,
+                            fontWeight = FontWeight.Medium,
+                            lineHeight = 30.sp,
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = "Subtitles paused while music plays. Speech transcription resumes automatically when the presenter returns.",
+                            fontFamily = CloisFonts.RedHatDisplay,
+                            fontSize = 14.sp,
+                            lineHeight = 20.5.sp,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -1201,7 +1490,7 @@ private fun MusicBreakEditorialCard(
 @Composable
 private fun MissedAudioEditorialCard(
     card: DisplayCard,
-    englishMode: EnglishDisplayMode,
+    showEnglish: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = CloisTheme.colors
@@ -1241,7 +1530,7 @@ private fun MissedAudioEditorialCard(
                     color = colors.onSurfaceVariant,
                 )
             }
-            if (englishMode != EnglishDisplayMode.HIDE) {
+            if (showEnglish) {
                 Text(
                     text = if (card.isAudioMissedGap) {
                         "Audio missed while paused ($durLabel)"

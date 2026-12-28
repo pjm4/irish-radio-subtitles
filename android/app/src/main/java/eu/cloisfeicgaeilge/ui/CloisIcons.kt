@@ -114,6 +114,22 @@ internal object CloisIcons {
         )
     }
 
+    val SidePanelOpen: ImageVector by lazy {
+        icon(
+            "SidePanelOpen",
+            "M20,4H4C2.9,4 2,4.9 2,6v12c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V6C22,4.9 21.1,4 20,4zM4,6h9v12H4V6z",
+            autoMirror = true,
+        )
+    }
+
+    val SidePanelClosed: ImageVector by lazy {
+        icon(
+            "SidePanelClosed",
+            "M20,4H4C2.9,4 2,4.9 2,6v12c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V6C22,4.9 21.1,4 20,4zM4,6h9v12H4V6zM15,6h5v12h-5V6z",
+            autoMirror = true,
+        )
+    }
+
     val Tune: ImageVector by lazy {
         icon(
             "Tune",

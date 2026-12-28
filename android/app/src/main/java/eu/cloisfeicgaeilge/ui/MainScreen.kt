@@ -1,6 +1,10 @@
 package eu.cloisfeicgaeilge.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -24,15 +28,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -46,6 +55,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -73,6 +83,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -86,6 +97,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -122,6 +134,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -135,6 +148,11 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.PlatformTextStyle
@@ -265,6 +283,7 @@ internal fun MainScreenContent(
     onToggleAnimateWaveforms: (Boolean) -> Unit,
     onToggleCoachHints: (Boolean) -> Unit,
     onRefreshQuota: () -> Unit,
+    initialLandscapeTranslationOpen: Boolean? = null,
 ) {
     val colors = CloisTheme.colors
     val listState = rememberLazyListState()
@@ -274,6 +293,9 @@ internal fun MainScreenContent(
     var followLatestAfterJump by remember { mutableStateOf(false) }
     var streamContainerHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+        configuration.screenWidthDp > configuration.screenHeightDp
 
     val isIdleEmpty = !state.isSessionActive &&
         state.cards.isEmpty() &&
@@ -281,6 +303,21 @@ internal fun MainScreenContent(
         !state.player.isPlaying &&
         !state.player.isBuffering &&
         !state.player.hasBufferedAudio
+    val isLandscapeSubtitleMode = isLandscape && !isIdleEmpty
+
+    var landscapeTranslationOpen by rememberSaveable {
+        mutableStateOf(initialLandscapeTranslationOpen ?: (state.englishMode == EnglishDisplayMode.SHOW))
+    }
+    var lastSyncedEnglishMode by rememberSaveable { mutableStateOf(state.englishMode) }
+    LaunchedEffect(state.englishMode) {
+        if (state.englishMode != lastSyncedEnglishMode) {
+            lastSyncedEnglishMode = state.englishMode
+            landscapeTranslationOpen = state.englishMode == EnglishDisplayMode.SHOW
+        }
+    }
+
+    LandscapeImmersiveSystemBars(enabled = isLandscapeSubtitleMode)
+
     val showingPreRollAdSubtitles = !state.hasEnteredBroadcast &&
         state.player.isAdPlaying &&
         state.adCards.isNotEmpty()
@@ -296,11 +333,49 @@ internal fun MainScreenContent(
         state.player.hasBufferedAudio &&
         (!state.player.isLiveStreamActive || state.player.isBehindLive)
     val gestureHintsEnabled = !state.coachHintsDismissed
-    val transportReserveDp = 124.dp
-    val streamTopPaddingDp = 10.dp
+    val transportReserveDp = if (isLandscapeSubtitleMode) 68.dp else 124.dp
+    val streamTopPaddingDp = if (isLandscapeSubtitleMode) 12.dp else 10.dp
     val visibleStreamHeightPx = (streamContainerHeightPx - with(density) { transportReserveDp.roundToPx() })
         .coerceAtLeast(0)
     val streamTopPaddingPx = with(density) { streamTopPaddingDp.roundToPx() }
+    val activeCenterBias = if (isLandscapeSubtitleMode) 0.50f else 0.44f
+
+    // Re-center active card after orientation or viewport height change (e.g., rotating to landscape)
+    var lastCenteredHeightPx by remember { mutableIntStateOf(0) }
+    var lastCenteredLandscape by remember { mutableStateOf(isLandscapeSubtitleMode) }
+    LaunchedEffect(isLandscapeSubtitleMode, visibleStreamHeightPx) {
+        if (showEmptyCenter || visibleStreamHeightPx <= 0) return@LaunchedEffect
+        val orientationChanged = isLandscapeSubtitleMode != lastCenteredLandscape
+        val heightChanged = abs(visibleStreamHeightPx - lastCenteredHeightPx) > 40
+        if (!orientationChanged && !heightChanged) return@LaunchedEffect
+        lastCenteredLandscape = isLandscapeSubtitleMode
+        lastCenteredHeightPx = visibleStreamHeightPx
+        val key = displayedActiveCardKey ?: return@LaunchedEffect
+        val idx = displayedCards.indexOfFirst { it.key == key }
+        if (idx < 0) return@LaunchedEffect
+        listState.animateScrollToCenteredItem(
+            idx = idx,
+            visibleStreamHeightPx = visibleStreamHeightPx,
+            topContentPaddingPx = streamTopPaddingPx,
+            centerBias = activeCenterBias,
+        )
+    }
+
+    LaunchedEffect(landscapeTranslationOpen) {
+        if (!isLandscapeSubtitleMode || showEmptyCenter) return@LaunchedEffect
+        val key = displayedActiveCardKey ?: return@LaunchedEffect
+        val idx = displayedCards.indexOfFirst { it.key == key }
+        if (idx < 0) return@LaunchedEffect
+        val isActiveVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == idx }
+        if (!isActiveVisible) return@LaunchedEffect
+        delay(150)
+        listState.animateScrollToCenteredItem(
+            idx = idx,
+            visibleStreamHeightPx = visibleStreamHeightPx,
+            topContentPaddingPx = streamTopPaddingPx,
+            centerBias = activeCenterBias,
+        )
+    }
 
     // Auto-scroll to active card centered in the rolling viewport; scroll to a music section
     // whenever playback enters it from speech (including replays), while staying put during
@@ -335,6 +410,7 @@ internal fun MainScreenContent(
             idx = idx,
             visibleStreamHeightPx = visibleStreamHeightPx,
             topContentPaddingPx = streamTopPaddingPx,
+            centerBias = activeCenterBias,
         )
     }
 
@@ -351,6 +427,7 @@ internal fun MainScreenContent(
                 idx = targetIdx,
                 visibleStreamHeightPx = visibleStreamHeightPx,
                 topContentPaddingPx = streamTopPaddingPx,
+                centerBias = activeCenterBias,
             )
         }
     }
@@ -364,6 +441,7 @@ internal fun MainScreenContent(
                 idx = targetIdx,
                 visibleStreamHeightPx = visibleStreamHeightPx,
                 topContentPaddingPx = streamTopPaddingPx,
+                centerBias = activeCenterBias,
             )
         }
     }
@@ -375,6 +453,7 @@ internal fun MainScreenContent(
                 idx = state.cards.size,
                 visibleStreamHeightPx = visibleStreamHeightPx,
                 topContentPaddingPx = streamTopPaddingPx,
+                centerBias = activeCenterBias,
             )
         }
     }
@@ -383,12 +462,20 @@ internal fun MainScreenContent(
 
     Scaffold(
         containerColor = colors.surface,
+        contentWindowInsets = if (isLandscapeSubtitleMode) {
+            WindowInsets(0, 0, 0, 0)
+        } else {
+            ScaffoldDefaults.contentWindowInsets
+        },
         topBar = {
-            BrandHeader(
-                isLowQuota = state.abairQuota?.isLow == true,
-                hasError = hasError,
-                onOpenSettings = onOpenSettings,
-            )
+            if (!isLandscapeSubtitleMode) {
+                BrandHeader(
+                    isLowQuota = state.abairQuota?.isLow == true,
+                    hasError = hasError,
+                    compact = isLandscape,
+                    onOpenSettings = onOpenSettings,
+                )
+            }
         },
     ) { innerPadding ->
         Box(
@@ -401,9 +488,161 @@ internal fun MainScreenContent(
                 IdleHeroStage(
                     attribution = state.attribution,
                     errorMessage = state.player.errorMessage ?: state.feedError,
+                    isLandscape = isLandscape,
                     onListenLive = onTogglePlay,
                     modifier = Modifier.fillMaxSize(),
                 )
+            } else if (isLandscapeSubtitleMode) {
+                val swipeThresholdPx = with(density) { 36.dp.toPx() }
+                var accumulatedDragPx by remember { mutableFloatStateOf(0f) }
+                val horizontalDragState = rememberDraggableState { delta ->
+                    accumulatedDragPx += delta
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (!showEmptyCenter) {
+                                Modifier.draggable(
+                                    state = horizontalDragState,
+                                    orientation = Orientation.Horizontal,
+                                    onDragStarted = { accumulatedDragPx = 0f },
+                                    onDragStopped = { velocity ->
+                                        val shouldOpen = !landscapeTranslationOpen &&
+                                            (accumulatedDragPx < -swipeThresholdPx || velocity < -600f)
+                                        val shouldClose = landscapeTranslationOpen &&
+                                            (accumulatedDragPx > swipeThresholdPx || velocity > 600f)
+                                        if (shouldOpen) {
+                                            landscapeTranslationOpen = true
+                                        } else if (shouldClose) {
+                                            landscapeTranslationOpen = false
+                                        }
+                                        accumulatedDragPx = 0f
+                                    },
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    if (showEmptyCenter) {
+                        ListeningStateCard(
+                            state = state,
+                            isLandscape = true,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(
+                                    start = 24.dp,
+                                    end = 24.dp,
+                                    top = 12.dp,
+                                    bottom = transportReserveDp,
+                                ),
+                        )
+                    } else {
+                        SubtitleEditorialStream(
+                            cards = displayedCards,
+                            activeCardKey = displayedActiveCardKey,
+                            syncedUtcMs = displayedSyncedUtcMs,
+                            englishMode = state.englishMode,
+                            wordHighlightingEnabled = state.wordHighlightingEnabled,
+                            animateWaveforms = state.animateWaveforms,
+                            gestureHintsEnabled = false,
+                            player = state.player,
+                            isQuotaExhausted = isQuotaExhausted && !showingPreRollAdSubtitles,
+                            inspectedWord = state.inspectedWord,
+                            inspectedCardKey = state.inspectedCardKey,
+                            listState = listState,
+                            topContentPaddingDp = streamTopPaddingDp,
+                            transportReserveDp = transportReserveDp,
+                            visibleStreamHeightPx = visibleStreamHeightPx,
+                            onContainerHeightChanged = { streamContainerHeightPx = it },
+                            onCardTap = { card ->
+                                followLatestAfterJump = false
+                                onCardTap(card)
+                            },
+                            onCardDoubleTap = { card ->
+                                followLatestAfterJump = false
+                                onCardDoubleTap(card)
+                            },
+                            onWordClick = onWordClick,
+                            onPhraseNoteClick = onPhraseNoteClick,
+                            isLandscape = true,
+                            landscapeTranslationOpen = landscapeTranslationOpen,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp),
+                        )
+                    }
+
+                    if (hasError) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            FeedErrorBanner(
+                                title = when {
+                                    state.player.errorMessage != null -> "Audio stream interrupted"
+                                    !state.feedError.isNullOrBlank() -> state.feedError
+                                    else -> "Subtitle feed unavailable"
+                                },
+                                subtitle = when {
+                                    state.player.errorMessage != null -> state.player.errorMessage
+                                    else -> "Live radio continues; tap Retry to reconnect subtitles."
+                                },
+                                onRetry = onRetryFeed,
+                            )
+                        }
+                    } else if (!showEmptyCenter && state.isWakingServer && !isQuotaExhausted) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            WakingStatusStrip(
+                                text = state.feedStatus.ifBlank { "Waking subtitle server..." },
+                            )
+                        }
+                    }
+
+                    FloatingTransportDock(
+                        state = state,
+                        showGoLive = showGoLive,
+                        onTogglePlay = {
+                            followLatestAfterJump = false
+                            onTogglePlay()
+                        },
+                        onStop = {
+                            followLatestAfterJump = false
+                            onStop()
+                        },
+                        onBack10 = {
+                            followLatestAfterJump = false
+                            onBack10()
+                        },
+                        onScrubBehindSec = { sec ->
+                            followLatestAfterJump = sec <= 1
+                            onScrubBehindSec(sec)
+                            if (sec <= 1) jumpToLiveScrollTick++
+                        },
+                        onJumpLive = {
+                            onJumpLive()
+                            jumpToLiveScrollTick++
+                        },
+                        onCycleSpeed = onCycleSpeed,
+                        isLandscape = true,
+                        landscapeTranslationOpen = landscapeTranslationOpen,
+                        onToggleLandscapeTranslation = {
+                            landscapeTranslationOpen = !landscapeTranslationOpen
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                    )
+                }
             } else {
                 Column(
                     modifier = Modifier
@@ -589,33 +828,75 @@ internal fun LongHoldTooltip(
     content: @Composable () -> Unit,
 ) {
     val colors = CloisTheme.colors
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-        tooltip = {
-            PlainTooltip(
-                containerColor = colors.inverseSurface,
-                contentColor = colors.inverseOnSurface,
-                shape = RoundedCornerShape(10.dp),
-                shadowElevation = 6.dp,
-            ) {
-                Text(
-                    text = text,
-                    fontFamily = CloisFonts.RedHatDisplay,
-                    fontSize = 12.sp,
-                    color = colors.inverseOnSurface,
-                )
+    Box(modifier = modifier) {
+        TooltipBox(
+            positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+            tooltip = {
+                PlainTooltip(
+                    containerColor = colors.inverseSurface,
+                    contentColor = colors.inverseOnSurface,
+                    shape = RoundedCornerShape(10.dp),
+                    shadowElevation = 6.dp,
+                ) {
+                    Text(
+                        text = text,
+                        fontFamily = CloisFonts.RedHatDisplay,
+                        fontSize = 12.sp,
+                        color = colors.inverseOnSurface,
+                    )
+                }
+            },
+            state = rememberTooltipState(),
+            content = content,
+        )
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+@Composable
+private fun LandscapeImmersiveSystemBars(enabled: Boolean) {
+    val view = LocalView.current
+    if (view.isInEditMode) return
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(enabled, view, lifecycleOwner) {
+        val window = view.context.findActivity()?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        fun apply() {
+            controller ?: return
+            if (enabled) {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
             }
-        },
-        state = rememberTooltipState(),
-        modifier = modifier,
-        content = content,
-    )
+        }
+        apply()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && enabled) {
+                apply()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (enabled) {
+                controller?.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
 }
 
 @Composable
 private fun BrandHeader(
     isLowQuota: Boolean,
     hasError: Boolean,
+    compact: Boolean = false,
     onOpenSettings: () -> Unit,
 ) {
     val colors = CloisTheme.colors
@@ -628,7 +909,7 @@ private fun BrandHeader(
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .displayCutoutPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = if (compact) 6.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1046,6 +1327,7 @@ private fun WakingStatusStrip(text: String) {
 private fun IdleHeroStage(
     attribution: String,
     errorMessage: String?,
+    isLandscape: Boolean = false,
     onListenLive: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1093,187 +1375,337 @@ private fun IdleHeroStage(
                     shape = RoundedCornerShape(24.dp),
                     border = BorderStroke(1.dp, colors.outlineVariant),
                     shadowElevation = if (colors.isDark) 0.dp else 2.dp,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = if (isLandscape) {
+                        Modifier.widthIn(max = 680.dp).fillMaxWidth()
+                    } else {
+                        Modifier.fillMaxWidth()
+                    },
                 ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        // Atmospheric Acoustic Celtic Artwork Header
-                        Box(
+                    val welcomeHeading = remember {
+                        buildAnnotatedString {
+                            append("Fáilte go Raidió na Gaeltachta\u00A0")
+                            appendInlineContent("stationInfo", "[info]")
+                        }
+                    }
+                    val welcomeInlineContent = remember(colors, showStationDisclaimer) {
+                        mapOf(
+                            "stationInfo" to InlineTextContent(
+                                Placeholder(
+                                    width = 20.sp,
+                                    height = 20.sp,
+                                    placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
+                                ),
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.fillMaxSize(),
+                                ) {
+                                    Icon(
+                                        imageVector = CloisIcons.InfoOutlined,
+                                        contentDescription = "Station disclaimer",
+                                        tint = if (showStationDisclaimer) {
+                                            colors.primary
+                                        } else {
+                                            colors.onSurfaceVariant.copy(alpha = 0.72f)
+                                        },
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                    StationDisclaimerPopup(
+                                        show = showStationDisclaimer,
+                                        onDismiss = { showStationDisclaimer = false },
+                                    )
+                                }
+                            },
+                        )
+                    }
+
+                    if (isLandscape) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(188.dp)
-                                .clipToBounds()
-                                .background(colors.surfaceContainerLow),
-                            contentAlignment = Alignment.Center,
+                                .height(IntrinsicSize.Min),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Image(
-                                painter = painterResource(id = knotworkBannerRes()),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .scale(1.06f)
-                                    .alpha(if (colors.isDark) 0.82f else 0.68f),
-                            )
                             Box(
                                 modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(Color.Transparent, colors.elevatedCard),
-                                        ),
-                                    ),
-                            )
-                            Surface(
-                                color = if (colors.isDark) {
-                                    colors.surface.copy(alpha = 0.92f)
-                                } else {
-                                    colors.surfaceContainerLowest.copy(alpha = 0.94f)
-                                },
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, colors.outlineVariant),
-                                shadowElevation = if (colors.isDark) 0.dp else 4.dp,
-                                modifier = Modifier.size(96.dp),
+                                    .weight(0.38f)
+                                    .fillMaxHeight()
+                                    .heightIn(min = 196.dp)
+                                    .clipToBounds()
+                                    .background(colors.surfaceContainerLow),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    if (colors.isDark) {
-                                        Image(
-                                            painter = painterResource(id = R.drawable.art_emblem_dark),
-                                            contentDescription = "Acoustic Celtic emblem",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(82.dp)
-                                                .clip(CircleShape),
-                                        )
+                                Image(
+                                    painter = painterResource(id = knotworkBannerRes()),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .scale(1.06f)
+                                        .alpha(if (colors.isDark) 0.82f else 0.68f),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .fillMaxHeight()
+                                        .width(36.dp)
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                colors = listOf(Color.Transparent, colors.elevatedCard),
+                                            ),
+                                        ),
+                                )
+                                Surface(
+                                    color = if (colors.isDark) {
+                                        colors.surface.copy(alpha = 0.92f)
                                     } else {
-                                        Image(
-                                            painter = painterResource(id = R.drawable.art_emblem_light),
-                                            contentDescription = "Acoustic Celtic emblem",
-                                            contentScale = ContentScale.Fit,
-                                            modifier = Modifier.size(62.dp),
-                                        )
+                                        colors.surfaceContainerLowest.copy(alpha = 0.94f)
+                                    },
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, colors.outlineVariant),
+                                    shadowElevation = if (colors.isDark) 0.dp else 4.dp,
+                                    modifier = Modifier.size(84.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (colors.isDark) {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.art_emblem_dark),
+                                                contentDescription = "Acoustic Celtic emblem",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(72.dp)
+                                                    .clip(CircleShape),
+                                            )
+                                        } else {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.art_emblem_light),
+                                                contentDescription = "Acoustic Celtic emblem",
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.size(54.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        // Warm Bilingual Welcome & Single Primary Listen Live CTA
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 26.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            val welcomeHeading = remember {
-                                buildAnnotatedString {
-                                    append("Fáilte go Raidió na Gaeltachta\u00A0")
-                                    appendInlineContent("stationInfo", "[info]")
+                            Column(
+                                modifier = Modifier
+                                    .weight(0.62f)
+                                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                                horizontalAlignment = Alignment.Start,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = welcomeHeading,
+                                    inlineContent = welcomeInlineContent,
+                                    fontFamily = CloisFonts.Newsreader,
+                                    fontSize = 23.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    lineHeight = 29.sp,
+                                    letterSpacing = (-0.2).sp,
+                                    color = colors.onSurface,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) { showStationDisclaimer = !showStationDisclaimer },
+                                )
+                                Text(
+                                    text = "Tune in to live Irish radio with real-time Irish subtitles, English translations, and instant word help.",
+                                    fontFamily = CloisFonts.RedHatDisplay,
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 19.5.sp,
+                                    color = colors.onSurfaceVariant,
+                                )
+
+                                Spacer(Modifier.height(4.dp))
+
+                                LongHoldTooltip(text = "Stream RTÉ Raidió na Gaeltachta live") {
+                                    Button(
+                                        onClick = onListenLive,
+                                        shape = RoundedCornerShape(999.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = colors.primary,
+                                            contentColor = colors.onPrimary,
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 12.dp),
+                                        elevation = ButtonDefaults.buttonElevation(
+                                            defaultElevation = if (colors.isDark) 0.dp else 2.dp,
+                                        ),
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = CloisIcons.PlayArrow,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = "Listen Live",
+                                            fontFamily = CloisFonts.RedHatDisplay,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+
+                                if (!errorMessage.isNullOrBlank()) {
+                                    Text(
+                                        text = errorMessage,
+                                        fontFamily = CloisFonts.RedHatDisplay,
+                                        fontSize = 12.sp,
+                                        color = colors.error,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
-                            val welcomeInlineContent = remember(colors, showStationDisclaimer) {
-                                mapOf(
-                                    "stationInfo" to InlineTextContent(
-                                        Placeholder(
-                                            width = 20.sp,
-                                            height = 20.sp,
-                                            placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            // Atmospheric Acoustic Celtic Artwork Header
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(188.dp)
+                                    .clipToBounds()
+                                    .background(colors.surfaceContainerLow),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Image(
+                                    painter = painterResource(id = knotworkBannerRes()),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .scale(1.06f)
+                                        .alpha(if (colors.isDark) 0.82f else 0.68f),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(Color.Transparent, colors.elevatedCard),
+                                            ),
                                         ),
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.fillMaxSize(),
-                                        ) {
-                                            Icon(
-                                                imageVector = CloisIcons.InfoOutlined,
-                                                contentDescription = "Station disclaimer",
-                                                tint = if (showStationDisclaimer) {
-                                                    colors.primary
-                                                } else {
-                                                    colors.onSurfaceVariant.copy(alpha = 0.72f)
-                                                },
-                                                modifier = Modifier.size(17.dp),
+                                )
+                                Surface(
+                                    color = if (colors.isDark) {
+                                        colors.surface.copy(alpha = 0.92f)
+                                    } else {
+                                        colors.surfaceContainerLowest.copy(alpha = 0.94f)
+                                    },
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, colors.outlineVariant),
+                                    shadowElevation = if (colors.isDark) 0.dp else 4.dp,
+                                    modifier = Modifier.size(96.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (colors.isDark) {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.art_emblem_dark),
+                                                contentDescription = "Acoustic Celtic emblem",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(82.dp)
+                                                    .clip(CircleShape),
                                             )
-                                            StationDisclaimerPopup(
-                                                show = showStationDisclaimer,
-                                                onDismiss = { showStationDisclaimer = false },
+                                        } else {
+                                            Image(
+                                                painter = painterResource(id = R.drawable.art_emblem_light),
+                                                contentDescription = "Acoustic Celtic emblem",
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.size(62.dp),
                                             )
                                         }
-                                    },
-                                )
-                            }
-                            Text(
-                                text = welcomeHeading,
-                                inlineContent = welcomeInlineContent,
-                                fontFamily = CloisFonts.Newsreader,
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.Medium,
-                                lineHeight = 33.sp,
-                                letterSpacing = (-0.2).sp,
-                                color = colors.onSurface,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                    ) { showStationDisclaimer = !showStationDisclaimer },
-                            )
-                            Text(
-                                text = "Tune in to live Irish radio with real-time Irish subtitles, English translations, and instant word help.",
-                                fontFamily = CloisFonts.RedHatDisplay,
-                                fontSize = 14.5.sp,
-                                lineHeight = 21.5.sp,
-                                color = colors.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                            )
-
-                            Spacer(Modifier.height(8.dp))
-
-                            LongHoldTooltip(text = "Stream RTÉ Raidió na Gaeltachta live") {
-                                Button(
-                                    onClick = onListenLive,
-                                    shape = RoundedCornerShape(999.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = colors.primary,
-                                        contentColor = colors.onPrimary,
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 30.dp, vertical = 14.dp),
-                                    elevation = ButtonDefaults.buttonElevation(
-                                        defaultElevation = if (colors.isDark) 0.dp else 2.dp,
-                                    ),
-                                    modifier = Modifier.heightIn(min = 52.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = CloisIcons.PlayArrow,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = "Listen Live",
-                                        fontFamily = CloisFonts.RedHatDisplay,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
+                                    }
                                 }
                             }
 
-                            if (!errorMessage.isNullOrBlank()) {
-                                Spacer(Modifier.height(4.dp))
+                            // Warm Bilingual Welcome & Single Primary Listen Live CTA
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 26.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
                                 Text(
-                                    text = errorMessage,
-                                    fontFamily = CloisFonts.RedHatDisplay,
-                                    fontSize = 12.sp,
-                                    color = colors.error,
+                                    text = welcomeHeading,
+                                    inlineContent = welcomeInlineContent,
+                                    fontFamily = CloisFonts.Newsreader,
+                                    fontSize = 26.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    lineHeight = 33.sp,
+                                    letterSpacing = (-0.2).sp,
+                                    color = colors.onSurface,
                                     textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) { showStationDisclaimer = !showStationDisclaimer },
                                 )
+                                Text(
+                                    text = "Tune in to live Irish radio with real-time Irish subtitles, English translations, and instant word help.",
+                                    fontFamily = CloisFonts.RedHatDisplay,
+                                    fontSize = 14.5.sp,
+                                    lineHeight = 21.5.sp,
+                                    color = colors.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+
+                                Spacer(Modifier.height(8.dp))
+
+                                LongHoldTooltip(text = "Stream RTÉ Raidió na Gaeltachta live") {
+                                    Button(
+                                        onClick = onListenLive,
+                                        shape = RoundedCornerShape(999.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = colors.primary,
+                                            contentColor = colors.onPrimary,
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 30.dp, vertical = 14.dp),
+                                        elevation = ButtonDefaults.buttonElevation(
+                                            defaultElevation = if (colors.isDark) 0.dp else 2.dp,
+                                        ),
+                                        modifier = Modifier.heightIn(min = 52.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = CloisIcons.PlayArrow,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = "Listen Live",
+                                            fontFamily = CloisFonts.RedHatDisplay,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+
+                                if (!errorMessage.isNullOrBlank()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = errorMessage,
+                                        fontFamily = CloisFonts.RedHatDisplay,
+                                        fontSize = 12.sp,
+                                        color = colors.error,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
@@ -1478,6 +1910,7 @@ private fun AttributionWithAsrTooltip(
 @Composable
 private fun ListeningStateCard(
     state: RadioUiState,
+    isLandscape: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = CloisTheme.colors
@@ -1575,115 +2008,235 @@ private fun ListeningStateCard(
             shape = RoundedCornerShape(24.dp),
             border = BorderStroke(1.dp, colors.outlineVariant),
             shadowElevation = if (colors.isDark) 0.dp else 2.dp,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = if (isLandscape) {
+                Modifier.widthIn(max = 600.dp).fillMaxWidth()
+            } else {
+                Modifier.fillMaxWidth()
+            },
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 30.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Surface(
-                    color = colors.surfaceContainerLow,
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                    modifier = Modifier.size(80.dp),
+            if (isLandscape) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (colors.isDark) {
-                            Image(
-                                painter = painterResource(id = R.drawable.art_emblem_dark),
-                                contentDescription = "Listening emblem",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(68.dp)
-                                    .clip(CircleShape),
-                            )
-                        } else {
-                            Image(
-                                painter = painterResource(id = R.drawable.art_emblem_light),
-                                contentDescription = "Listening emblem",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(50.dp),
-                            )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Surface(
+                            color = colors.surfaceContainerLow,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, colors.outlineVariant),
+                            modifier = Modifier.size(72.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (colors.isDark) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.art_emblem_dark),
+                                        contentDescription = "Listening emblem",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(62.dp)
+                                            .clip(CircleShape),
+                                    )
+                                } else {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.art_emblem_light),
+                                        contentDescription = "Listening emblem",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.size(46.dp),
+                                    )
+                                }
+                            }
+                        }
+                        AnimatedWaveformBars(
+                            animate = state.animateWaveforms && isActiveSession && state.player.errorMessage == null,
+                            barCount = 5,
+                            maxHeight = 18.dp,
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.Start,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = headlineGa,
+                            fontFamily = CloisFonts.Newsreader,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Medium,
+                            lineHeight = 27.sp,
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = subtitleEn,
+                            fontFamily = CloisFonts.RedHatDisplay,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            color = colors.onSurfaceVariant,
+                        )
+                        if (
+                            state.abairQuota?.isExhausted == true &&
+                            state.player.isPlaying &&
+                            !state.player.isAdPlaying &&
+                            state.player.errorMessage == null
+                        ) {
+                            Surface(
+                                color = colors.idiomChipBg,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, colors.idiomChipBorder),
+                            ) {
+                                Text(
+                                    text = rememberUtcMidnightCountdown(),
+                                    fontFamily = CloisFonts.RedditMono,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                )
+                            }
+                        } else if (progressPillText != null && state.feedError == null) {
+                            Surface(
+                                color = colors.surfaceContainerLow,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, colors.outlineVariant),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = CloisIcons.GraphicEq,
+                                        contentDescription = null,
+                                        tint = colors.primary,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = progressPillText,
+                                        fontFamily = CloisFonts.RedHatDisplay,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-
-                AnimatedWaveformBars(
-                    animate = state.animateWaveforms && isActiveSession && state.player.errorMessage == null,
-                    barCount = 5,
-                    maxHeight = 20.dp,
-                )
-
+            } else {
                 Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 30.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Text(
-                        text = headlineGa,
-                        fontFamily = CloisFonts.Newsreader,
-                        fontSize = 23.sp,
-                        fontWeight = FontWeight.Medium,
-                        lineHeight = 30.sp,
-                        color = colors.onSurface,
-                        textAlign = TextAlign.Center,
-                    )
-                    Text(
-                        text = subtitleEn,
-                        fontFamily = CloisFonts.RedHatDisplay,
-                        fontSize = 14.5.sp,
-                        lineHeight = 21.sp,
-                        color = colors.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-
-                if (
-                    state.abairQuota?.isExhausted == true &&
-                    state.player.isPlaying &&
-                    !state.player.isAdPlaying &&
-                    state.player.errorMessage == null
-                ) {
-                    Surface(
-                        color = colors.idiomChipBg,
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, colors.idiomChipBorder),
-                    ) {
-                        Text(
-                            text = rememberUtcMidnightCountdown(),
-                            fontFamily = CloisFonts.RedditMono,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        )
-                    }
-                } else if (progressPillText != null && state.feedError == null) {
                     Surface(
                         color = colors.surfaceContainerLow,
-                        shape = RoundedCornerShape(999.dp),
+                        shape = CircleShape,
                         border = BorderStroke(1.dp, colors.outlineVariant),
+                        modifier = Modifier.size(80.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Box(contentAlignment = Alignment.Center) {
+                            if (colors.isDark) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.art_emblem_dark),
+                                    contentDescription = "Listening emblem",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(68.dp)
+                                        .clip(CircleShape),
+                                )
+                            } else {
+                                Image(
+                                    painter = painterResource(id = R.drawable.art_emblem_light),
+                                    contentDescription = "Listening emblem",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(50.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedWaveformBars(
+                        animate = state.animateWaveforms && isActiveSession && state.player.errorMessage == null,
+                        barCount = 5,
+                        maxHeight = 20.dp,
+                    )
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = headlineGa,
+                            fontFamily = CloisFonts.Newsreader,
+                            fontSize = 23.sp,
+                            fontWeight = FontWeight.Medium,
+                            lineHeight = 30.sp,
+                            color = colors.onSurface,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = subtitleEn,
+                            fontFamily = CloisFonts.RedHatDisplay,
+                            fontSize = 14.5.sp,
+                            lineHeight = 21.sp,
+                            color = colors.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+
+                    if (
+                        state.abairQuota?.isExhausted == true &&
+                        state.player.isPlaying &&
+                        !state.player.isAdPlaying &&
+                        state.player.errorMessage == null
+                    ) {
+                        Surface(
+                            color = colors.idiomChipBg,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, colors.idiomChipBorder),
                         ) {
-                            Icon(
-                                imageVector = CloisIcons.GraphicEq,
-                                contentDescription = null,
-                                tint = colors.primary,
-                                modifier = Modifier.size(15.dp),
-                            )
                             Text(
-                                text = progressPillText,
-                                fontFamily = CloisFonts.RedHatDisplay,
+                                text = rememberUtcMidnightCountdown(),
+                                fontFamily = CloisFonts.RedditMono,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = colors.onSurfaceVariant,
+                                color = colors.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                             )
+                        }
+                    } else if (progressPillText != null && state.feedError == null) {
+                        Surface(
+                            color = colors.surfaceContainerLow,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, colors.outlineVariant),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = CloisIcons.GraphicEq,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = progressPillText,
+                                    fontFamily = CloisFonts.RedHatDisplay,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -1741,6 +2294,7 @@ internal suspend fun LazyListState.animateScrollToCenteredItem(
     idx: Int,
     visibleStreamHeightPx: Int,
     topContentPaddingPx: Int,
+    centerBias: Float = 0.44f,
 ) {
     if (idx < 0) return
     if (layoutInfo.totalItemsCount <= idx) {
@@ -1762,7 +2316,7 @@ internal suspend fun LazyListState.animateScrollToCenteredItem(
     val scrollOffset = if (visibleStreamHeightPx > 0) {
         val maxTopSoBottomFits = (visibleStreamHeightPx - estimatedItemHeightPx - topContentPaddingPx - 8)
             .coerceAtLeast(0)
-        val centeredTop = (visibleStreamHeightPx * 0.44f - estimatedItemHeightPx * 0.5f - topContentPaddingPx)
+        val centeredTop = (visibleStreamHeightPx * centerBias - estimatedItemHeightPx * 0.5f - topContentPaddingPx)
             .toInt()
             .coerceAtLeast(0)
         val desiredTopInViewport = minOf(centeredTop, maxTopSoBottomFits)

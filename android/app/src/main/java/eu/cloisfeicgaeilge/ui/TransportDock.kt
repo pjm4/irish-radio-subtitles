@@ -123,6 +123,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -191,6 +192,9 @@ internal fun FloatingTransportDock(
     onScrubBehindSec: (Int) -> Unit,
     onJumpLive: () -> Unit,
     onCycleSpeed: () -> Unit,
+    isLandscape: Boolean = false,
+    landscapeTranslationOpen: Boolean = true,
+    onToggleLandscapeTranslation: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = CloisTheme.colors
@@ -237,6 +241,383 @@ internal fun FloatingTransportDock(
         availableWindowSec == 0 -> "0s"
         else -> "-${availableWindowSec}s"
     }
+    val activeScrubColor = if (!canScrub) {
+        colors.outlineVariant
+    } else if (isBehindForDock) {
+        colors.secondary
+    } else {
+        colors.primary
+    }
+    val inactiveScrubColor = colors.outlineVariant.copy(alpha = if (canScrub) 0.55f else 0.35f)
+    val targetFraction = if (canScrub) {
+        (1f - (displayedBehindSec.toFloat() / sliderRangeSec.toFloat())).coerceIn(0f, 1f)
+    } else {
+        1f
+    }
+    val scrubberState = remember {
+        SliderState(targetFraction, 0, 0f..1f)
+    }
+    LaunchedEffect(targetFraction, isDraggingScrubber) {
+        if (!isDraggingScrubber) {
+            scrubberState.value = targetFraction
+        }
+    }
+    val livePillBg by animateColorAsState(
+        targetValue = if (isBehindForDock) colors.secondary else colors.primary,
+        animationSpec = tween(durationMillis = 150),
+        label = "goLiveBg",
+    )
+    val livePillText by animateColorAsState(
+        targetValue = if (isBehindForDock) colors.onSecondary else colors.onPrimary,
+        animationSpec = tween(durationMillis = 150),
+        label = "goLiveText",
+    )
+    val rewindEnabled = p.isPlaying || p.isBuffering || p.hasBufferedAudio
+
+    if (isLandscape) {
+        val compactLabel = LocalConfiguration.current.screenWidthDp < 720
+        val enPillBg by animateColorAsState(
+            targetValue = if (landscapeTranslationOpen) {
+                colors.wordActiveBg
+            } else {
+                if (colors.isDark) colors.surfaceContainer else colors.surfaceContainerLow
+            },
+            animationSpec = tween(durationMillis = 180),
+            label = "landscapeEnBg",
+        )
+        val enPillBorder by animateColorAsState(
+            targetValue = if (landscapeTranslationOpen) {
+                colors.primary.copy(alpha = if (colors.isDark) 0.52f else 0.36f)
+            } else {
+                colors.outlineVariant
+            },
+            animationSpec = tween(durationMillis = 180),
+            label = "landscapeEnBorder",
+        )
+        val enPillFg by animateColorAsState(
+            targetValue = if (landscapeTranslationOpen) colors.primary else colors.onSurfaceVariant,
+            animationSpec = tween(durationMillis = 180),
+            label = "landscapeEnFg",
+        )
+
+        Surface(
+            color = colors.dockBg,
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.dp, colors.outlineVariant),
+            shadowElevation = if (colors.isDark) 4.dp else 8.dp,
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                // Primary transport controls
+                LongHoldTooltip(
+                    text = if (p.isPlaying) "Pause broadcast" else "Resume live radio",
+                ) {
+                    FilledIconButton(
+                        onClick = onTogglePlay,
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = colors.primary,
+                            contentColor = colors.onPrimary,
+                        ),
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        if (p.isBuffering) {
+                            CircularProgressIndicator(
+                                color = colors.onPrimary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (p.isPlaying) CloisIcons.Pause else CloisIcons.PlayArrow,
+                                contentDescription = if (p.isPlaying) "Pause broadcast" else "Resume broadcast",
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                    }
+                }
+
+                LongHoldTooltip(text = "Rewind 10 seconds") {
+                    Surface(
+                        color = if (colors.isDark) colors.surfaceContainer else colors.surfaceContainerLow,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, colors.outlineVariant),
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = rewindEnabled, onClick = onBack10)
+                            .alpha(if (rewindEnabled) 1f else 0.45f),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = CloisIcons.Replay10,
+                                contentDescription = "Rewind 10 seconds",
+                                tint = colors.onSurface,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                }
+
+                LongHoldTooltip(text = "Stop and clear session") {
+                    Surface(
+                        color = if (colors.isDark) colors.surfaceContainer else colors.surfaceContainerLow,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, colors.outlineVariant),
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onStop),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = CloisIcons.Stop,
+                                contentDescription = "Stop stream",
+                                tint = colors.secondary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 2.dp)
+                        .width(1.dp)
+                        .height(22.dp)
+                        .background(colors.outlineVariant.copy(alpha = 0.65f)),
+                )
+
+                // Live buffer scrubber + Live / Go Live status pill
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = leftWindowLabel,
+                        fontFamily = CloisFonts.RedditMono,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.defaultMinSize(minWidth = 34.dp),
+                    )
+                    Slider(
+                        state = scrubberState,
+                        onValueChange = { rawFraction: Float ->
+                            if (canScrub) {
+                                val clamped = rawFraction.coerceIn(0f, 1f)
+                                scrubberState.value = clamped
+                                isDraggingScrubber = true
+                                dragBehindSec = ((1f - clamped) * sliderRangeSec).roundToInt()
+                                    .coerceIn(0, sliderRangeSec)
+                            }
+                        },
+                        onValueChangeFinished = {
+                            if (isDraggingScrubber) {
+                                val target = dragBehindSec
+                                isDraggingScrubber = false
+                                onScrubBehindSec(target)
+                            }
+                        },
+                        enabled = canScrub,
+                        thumb = { _: SliderState ->
+                            Box(
+                                modifier = Modifier
+                                    .size(13.dp)
+                                    .clip(CircleShape)
+                                    .background(activeScrubColor)
+                                    .border(2.dp, colors.dockBg, CircleShape),
+                            )
+                        },
+                        track = { sliderState: SliderState ->
+                            val fraction = sliderState.coercedValueAsFraction.coerceIn(0f, 1f)
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp),
+                            ) {
+                                val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                                drawRoundRect(
+                                    color = inactiveScrubColor,
+                                    size = size,
+                                    cornerRadius = radius,
+                                )
+                                val activeW = size.width * fraction
+                                if (activeW > 0.5f) {
+                                    drawRoundRect(
+                                        color = activeScrubColor,
+                                        size = Size(activeW, size.height),
+                                        cornerRadius = radius,
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
+                            .semantics {
+                                contentDescription = "Live radio time-shift scrubber"
+                                stateDescription = if (displayedBehindSec <= 1) {
+                                    "Live edge"
+                                } else {
+                                    "$displayedBehindSec seconds behind live"
+                                }
+                            },
+                    )
+                    LongHoldTooltip(
+                        text = if (isBehindForDock) "Jump back to live broadcast" else "Playing at live edge",
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                .clickable(enabled = isBehindForDock, onClick = onJumpLive),
+                        ) {
+                            Surface(
+                                color = livePillBg,
+                                shape = RoundedCornerShape(999.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(livePillText),
+                                    )
+                                    Text(
+                                        text = if (isBehindForDock) "Go Live" else "Live",
+                                        fontFamily = CloisFonts.RedHatDisplay,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = livePillText,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 2.dp)
+                        .width(1.dp)
+                        .height(22.dp)
+                        .background(colors.outlineVariant.copy(alpha = 0.65f)),
+                )
+
+                // Speed chip
+                LongHoldTooltip(text = "Playback speed · Tap to cycle") {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 44.dp)
+                            .clickable(onClick = onCycleSpeed),
+                    ) {
+                        Surface(
+                            color = colors.surfaceContainer,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, colors.outlineVariant),
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            ) {
+                                Text(
+                                    text = formatPlaybackSpeed(p.playbackSpeed),
+                                    fontFamily = CloisFonts.RedditMono,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.onSurface,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Integrated English side-panel toggle pill
+                if (onToggleLandscapeTranslation != null) {
+                    LongHoldTooltip(
+                        text = if (landscapeTranslationOpen) {
+                            "Hide English panel (or swipe right)"
+                        } else {
+                            "Show English panel (or swipe left)"
+                        },
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 44.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(
+                                    role = Role.Switch,
+                                    onClick = onToggleLandscapeTranslation,
+                                )
+                                .semantics {
+                                    contentDescription = if (landscapeTranslationOpen) {
+                                        "Hide English translation"
+                                    } else {
+                                        "Show English translation"
+                                    }
+                                    stateDescription = if (landscapeTranslationOpen) "On" else "Off"
+                                },
+                        ) {
+                            Surface(
+                                color = enPillBg,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, enPillBorder),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (landscapeTranslationOpen) {
+                                            CloisIcons.SidePanelOpen
+                                        } else {
+                                            CloisIcons.SidePanelClosed
+                                        },
+                                        contentDescription = null,
+                                        tint = enPillFg,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = if (compactLabel) "EN" else "English",
+                                        fontFamily = CloisFonts.RedHatDisplay,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = enPillFg,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
 
     Surface(
         color = colors.dockBg,
@@ -267,27 +648,6 @@ internal fun FloatingTransportDock(
                         softWrap = false,
                         modifier = Modifier.defaultMinSize(minWidth = 38.dp),
                     )
-                    val activeScrubColor = if (!canScrub) {
-                        colors.outlineVariant
-                    } else if (isBehindForDock) {
-                        colors.secondary
-                    } else {
-                        colors.primary
-                    }
-                    val inactiveScrubColor = colors.outlineVariant.copy(alpha = if (canScrub) 0.55f else 0.35f)
-                    val targetFraction = if (canScrub) {
-                        (1f - (displayedBehindSec.toFloat() / sliderRangeSec.toFloat())).coerceIn(0f, 1f)
-                    } else {
-                        1f
-                    }
-                    val scrubberState = remember {
-                        SliderState(targetFraction, 0, 0f..1f)
-                    }
-                    LaunchedEffect(targetFraction, isDraggingScrubber) {
-                        if (!isDraggingScrubber) {
-                            scrubberState.value = targetFraction
-                        }
-                    }
                     Slider(
                         state = scrubberState,
                         onValueChange = { rawFraction: Float ->
@@ -350,16 +710,6 @@ internal fun FloatingTransportDock(
                                     "$displayedBehindSec seconds behind live"
                                 }
                             },
-                    )
-                    val livePillBg by animateColorAsState(
-                        targetValue = if (isBehindForDock) colors.secondary else colors.primary,
-                        animationSpec = tween(durationMillis = 150),
-                        label = "goLiveBg",
-                    )
-                    val livePillText by animateColorAsState(
-                        targetValue = if (isBehindForDock) colors.onSecondary else colors.onPrimary,
-                        animationSpec = tween(durationMillis = 150),
-                        label = "goLiveText",
                     )
                     LongHoldTooltip(
                         text = if (isBehindForDock) "Jump back to live broadcast" else "Playing at live edge",
@@ -440,7 +790,6 @@ internal fun FloatingTransportDock(
                             }
                         }
 
-                        val rewindEnabled = p.isPlaying || p.isBuffering || p.hasBufferedAudio
                         LongHoldTooltip(text = "Rewind 10 seconds") {
                             Surface(
                                 color = if (colors.isDark) colors.surfaceContainer else colors.surfaceContainerLow,
