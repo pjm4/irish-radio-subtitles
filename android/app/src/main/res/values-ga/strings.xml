@@ -60,7 +60,6 @@
     <string name="listening_sub_ad_caching">Fógra Gaeilge á thras-scríobh don taisce chomhroinnte — beidh na fotheidil le feiceáil go luath agus lódálfar láithreach iad an chéad uair eile.</string>
     <string name="listening_sub_ad_quota">Fógraí ar an aer — fillfidh an craoladh go luath.</string>
     <string name="listening_sub_ad_waking">Fógraí ar an aer — ag dúiseacht freastalaí na bhfotheideal as a chodladh (~10s).</string>
-    <string name="listening_sub_ad_awake">Fógraí ar an aer — tá an freastalaí dúisithe, agus beidh na fotheidil réidh nuair a fhillfidh an craoladh.</string>
     <string name="listening_sub_ad_waiting">Fógraí ar an aer — beidh na fotheidil le feiceáil a luaithe a fhillfidh an craoladh.</string>
     <string name="listening_pill_ad_caching">Ag tras-scríobh fógra Gaeilge…</string>
     <string name="listening_pill_waking">Ag dúiseacht an fhreastalaí…</string>
@@ -71,7 +70,6 @@
     <string name="listening_sub_quota_playing">Sroicheadh cuóta laethúil na bhfotheideal. Seinneann an fhuaim bheo ó RTÉ — atosóidh na fotheidil go huathoibríoch i ndiaidh meán oíche UTC.</string>
     <string name="listening_sub_skipping_ad">Freastalaí dúisithe — ag léim thar fhógra tosaigh RTÉ roimh na fotheidil bheo.</string>
     <string name="listening_pill_skipping_ad">Ag léim thar fhógra tosaigh…</string>
-    <string name="listening_sub_awake_preparing">Freastalaí dúisithe — na chéad fhotheidil bheo á n-ullmhú…</string>
     <string name="listening_pill_awake_preparing">Freastalaí dúisithe · Ag ullmhú na bhfotheideal…</string>
     <string name="listening_sub_preparing">Ag éisteacht beo — beidh na chéad fhotheidil le feiceáil go luath.</string>
     <string name="listening_pill_preparing">Ag ullmhú na bhfotheideal beo…</string>

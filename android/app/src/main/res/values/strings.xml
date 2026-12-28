@@ -60,7 +60,6 @@
     <string name="listening_sub_ad_caching">Transcribing Irish ad for shared cache — subtitles appear shortly and load instantly next time.</string>
     <string name="listening_sub_ad_quota">Ads on air — broadcast will return shortly.</string>
     <string name="listening_sub_ad_waking">Ads on air — waking subtitle server from sleep (~10s).</string>
-    <string name="listening_sub_ad_awake">Ads on air — server awake, subtitles ready when broadcast returns.</string>
     <string name="listening_sub_ad_waiting">Ads on air — subtitles will appear once the broadcast returns.</string>
     <string name="listening_pill_ad_caching">Transcribing Irish ad…</string>
     <string name="listening_pill_waking">Waking subtitle server…</string>
@@ -71,7 +70,6 @@
     <string name="listening_sub_quota_playing">Daily subtitle quota reached. Audio plays live from RTÉ — subtitles resume automatically after Midnight UTC.</string>
     <string name="listening_sub_skipping_ad">Server awake — skipping RTÉ pre-roll ad before live subtitles.</string>
     <string name="listening_pill_skipping_ad">Skipping pre-roll ad…</string>
-    <string name="listening_sub_awake_preparing">Server awake — preparing first live subtitles…</string>
     <string name="listening_pill_awake_preparing">Server awake · Preparing subtitles…</string>
     <string name="listening_sub_preparing">Listening live — first subtitles will appear shortly.</string>
     <string name="listening_pill_preparing">Preparing live subtitles…</string>

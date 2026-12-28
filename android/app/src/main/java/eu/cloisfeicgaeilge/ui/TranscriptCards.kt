@@ -448,8 +448,8 @@ internal fun SubtitleEditorialStream(
     inspectedCardKey: String?,
     listState: LazyListState,
     topContentPaddingDp: Dp,
-    transportReserveDp: Dp,
-    visibleStreamHeightPx: Int,
+    streamContainerHeightPx: Int,
+    minBottomPaddingPx: Int,
     onContainerHeightChanged: (Int) -> Unit,
     onCardTap: (DisplayCard) -> Unit,
     onCardDoubleTap: (DisplayCard) -> Unit,
@@ -470,13 +470,30 @@ internal fun SubtitleEditorialStream(
     val centerSingleMusicCard = cards.size == 1 &&
         cards.first().isMusicGroup &&
         !isQuotaExhausted
-    val extraCenterSlackDp = with(density) {
-        (visibleStreamHeightPx * 0.42f).toDp().coerceAtLeast(130.dp)
+    val lastItemKey: Any? = if (isQuotaExhausted) "quota_exhausted" else cards.lastOrNull()?.key
+    var measuredLastItemHeightPx by remember { mutableIntStateOf(0) }
+    LaunchedEffect(listState, lastItemKey) {
+        if (lastItemKey == null) {
+            measuredLastItemHeightPx = 0
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == lastItemKey }?.size
+        }.collect { visibleSize ->
+            if (visibleSize != null && visibleSize > 0) {
+                measuredLastItemHeightPx = visibleSize
+            }
+        }
     }
-    val listBottomPaddingDp = if (centerSingleMusicCard) {
-        transportReserveDp
-    } else {
-        transportReserveDp + extraCenterSlackDp
+    val topContentPaddingPx = with(density) { topContentPaddingDp.roundToPx() }
+    val listBottomPaddingDp = with(density) {
+        computeStreamBottomPaddingPx(
+            streamContainerHeightPx = streamContainerHeightPx,
+            topContentPaddingPx = topContentPaddingPx,
+            minBottomPaddingPx = minBottomPaddingPx,
+            lastItemHeightPx = measuredLastItemHeightPx,
+            centerSingleMusicCard = centerSingleMusicCard,
+        ).toDp()
     }
     val fallbackStreamWidthDp = (configuration.screenWidthDp.dp - 32.dp).coerceAtLeast(320.dp)
     val measuredStreamWidthDp = if (streamWidthPx > 0) {
@@ -551,6 +568,7 @@ internal fun SubtitleEditorialStream(
                 }
 
                 val cardInspectedWord = if (inspectedCardKey == card.key) inspectedWord else null
+                val isLastStreamItem = !isQuotaExhausted && index == cards.lastIndex
                 EditorialSubtitleCard(
                     card = card,
                     isActive = isActive,
@@ -571,26 +589,33 @@ internal fun SubtitleEditorialStream(
                     onCardDoubleTap = { onCardDoubleTap(card) },
                     onWordClick = { word -> onWordClick(card, word) },
                     onPhraseNoteClick = { note -> onPhraseNoteClick(card, note) },
+                    modifier = if (isLastStreamItem) {
+                        Modifier.onSizeChanged { measuredLastItemHeightPx = it.height }
+                    } else {
+                        Modifier
+                    },
                 )
             }
             if (isQuotaExhausted) {
                 item(key = "quota_exhausted") {
-                    QuotaExhaustedCard()
+                    QuotaExhaustedCard(
+                        modifier = Modifier.onSizeChanged { measuredLastItemHeightPx = it.height },
+                    )
                 }
             }
         }
 
-        // Subtle top fade so scrolled cards tuck smoothly beneath the top edge
+        // Subtle top fade confined to topContentPaddingDp so cards resting at the top edge stay crisp
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .height(topContentPaddingDp + 8.dp)
+                .height(topContentPaddingDp)
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
                             0.0f to colors.surface,
-                            0.55f to colors.surface.copy(alpha = 0.72f),
+                            0.45f to colors.surface.copy(alpha = 0.72f),
                             1.0f to Color.Transparent,
                         ),
                     ),
@@ -639,6 +664,7 @@ private fun EditorialSubtitleCard(
     onCardDoubleTap: () -> Unit,
     onWordClick: (String) -> Unit,
     onPhraseNoteClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = CloisTheme.colors
     val clampedFade = startCutFadeProgress.coerceIn(0f, 1f)
@@ -669,7 +695,7 @@ private fun EditorialSubtitleCard(
         MissedAudioEditorialCard(
             card = card,
             showEnglish = if (isLandscape) landscapeTranslationOpen else englishMode != EnglishDisplayMode.HIDE,
-            modifier = depthModifier,
+            modifier = modifier.then(depthModifier),
         )
         return
     }
@@ -684,7 +710,7 @@ private fun EditorialSubtitleCard(
             isLandscape = isLandscape,
             onCardTap = onCardTap,
             onCardDoubleTap = onCardDoubleTap,
-            modifier = depthModifier,
+            modifier = modifier.then(depthModifier),
         )
         return
     }
@@ -752,7 +778,7 @@ private fun EditorialSubtitleCard(
         shape = RoundedCornerShape(if (isLandscape) 22.dp else 24.dp),
         border = BorderStroke(1.dp, cardBorder),
         shadowElevation = cardShadow,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .then(depthModifier)
             .clip(RoundedCornerShape(if (isLandscape) 22.dp else 24.dp))

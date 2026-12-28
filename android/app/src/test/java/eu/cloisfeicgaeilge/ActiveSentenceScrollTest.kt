@@ -4,6 +4,7 @@ import eu.cloisfeicgaeilge.data.SpeakerTurnSlice
 import eu.cloisfeicgaeilge.data.WordTiming
 import eu.cloisfeicgaeilge.ui.computeCenteredScrollOffsetPx
 import eu.cloisfeicgaeilge.ui.computeKeepInViewScrollDeltaPx
+import eu.cloisfeicgaeilge.ui.computeStreamBottomPaddingPx
 import eu.cloisfeicgaeilge.ui.findActiveWordIndex
 import eu.cloisfeicgaeilge.ui.findSentenceWordRange
 import org.junit.Assert.assertEquals
@@ -159,5 +160,78 @@ class ActiveSentenceScrollTest {
         val cardBottomY = cardTopY + 270
         assertTrue("Card top ($cardTopY) should stay at or below top padding", cardTopY >= 12)
         assertTrue("Card bottom ($cardBottomY) should stay above visible bottom", cardBottomY <= 312)
+    }
+
+    @Test
+    fun streamBottomPaddingLocksLastCardTopAtTopPaddingShowingOnlyLastCard() {
+        val containerHeight = 1800
+        val topPadding = 30
+        val minBottomPadding = 400
+        val cardSpacing = 36
+
+        // Music break card (~960px) stops cleanly at topPadding without scrolling past the pill
+        val musicCardHeight = 960
+        val musicBottomPadding = computeStreamBottomPaddingPx(
+            streamContainerHeightPx = containerHeight,
+            topContentPaddingPx = topPadding,
+            minBottomPaddingPx = minBottomPadding,
+            lastItemHeightPx = musicCardHeight,
+        )
+        val musicMaxScrollTopY = containerHeight - musicBottomPadding - musicCardHeight
+        val prevCardBottomY = musicMaxScrollTopY - cardSpacing
+        assertEquals(topPadding, musicMaxScrollTopY)
+        assertTrue("Previous card ($prevCardBottomY) must be completely above viewport", prevCardBottomY < 0)
+
+        // Short last card (~320px) still gets exact padding to show only that card
+        val shortCardHeight = 320
+        val shortBottomPadding = computeStreamBottomPaddingPx(
+            streamContainerHeightPx = containerHeight,
+            topContentPaddingPx = topPadding,
+            minBottomPaddingPx = minBottomPadding,
+            lastItemHeightPx = shortCardHeight,
+        )
+        assertEquals(topPadding, containerHeight - shortBottomPadding - shortCardHeight)
+    }
+
+    @Test
+    fun streamBottomPaddingPreservesMinReserveForOversizedAndSingleMusicCards() {
+        val containerHeight = 1200
+        val topPadding = 30
+        val minBottomPadding = 400
+
+        // Card taller than visible viewport (1200 - 30 - 400 = 770) clamps to minBottomPadding
+        // so its bottom remains scrollable above the transport dock
+        assertEquals(
+            minBottomPadding,
+            computeStreamBottomPaddingPx(
+                streamContainerHeightPx = containerHeight,
+                topContentPaddingPx = topPadding,
+                minBottomPaddingPx = minBottomPadding,
+                lastItemHeightPx = 950,
+            ),
+        )
+
+        // Single music card mode keeps minBottomPadding for vertical Arrangement.Center
+        assertEquals(
+            minBottomPadding,
+            computeStreamBottomPaddingPx(
+                streamContainerHeightPx = containerHeight,
+                topContentPaddingPx = topPadding,
+                minBottomPaddingPx = minBottomPadding,
+                lastItemHeightPx = 500,
+                centerSingleMusicCard = true,
+            ),
+        )
+
+        // Unmeasured container or item falls back safely to minBottomPadding
+        assertEquals(
+            minBottomPadding,
+            computeStreamBottomPaddingPx(
+                streamContainerHeightPx = containerHeight,
+                topContentPaddingPx = topPadding,
+                minBottomPaddingPx = minBottomPadding,
+                lastItemHeightPx = 0,
+            ),
+        )
     }
 }

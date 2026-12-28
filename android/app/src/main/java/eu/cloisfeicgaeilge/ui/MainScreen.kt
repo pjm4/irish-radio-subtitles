@@ -352,7 +352,7 @@ internal fun MainScreenContent(
         (!state.player.isLiveStreamActive || state.player.isBehindLive)
     val gestureHintsEnabled = !state.coachHintsDismissed
     val transportReserveDp = if (isLandscapeSubtitleMode) 68.dp else 124.dp
-    val streamTopPaddingDp = if (isLandscapeSubtitleMode) 12.dp else 10.dp
+    val streamTopPaddingDp = 10.dp
     var dockHeightPx by remember(isLandscapeSubtitleMode) { mutableIntStateOf(0) }
     val measuredDockReservePx = if (dockHeightPx > 0) {
         dockHeightPx + with(density) { 8.dp.roundToPx() }
@@ -775,8 +775,8 @@ internal fun MainScreenContent(
                             inspectedCardKey = state.inspectedCardKey,
                             listState = listState,
                             topContentPaddingDp = streamTopPaddingDp,
-                            transportReserveDp = transportReserveDp,
-                            visibleStreamHeightPx = visibleStreamHeightPx,
+                            streamContainerHeightPx = streamContainerHeightPx,
+                            minBottomPaddingPx = effectiveTransportReservePx,
                             onContainerHeightChanged = { streamContainerHeightPx = it },
                             onCardTap = { card ->
                                 followLatestAfterJump = false
@@ -953,8 +953,8 @@ internal fun MainScreenContent(
                             inspectedCardKey = state.inspectedCardKey,
                             listState = listState,
                             topContentPaddingDp = streamTopPaddingDp,
-                            transportReserveDp = transportReserveDp,
-                            visibleStreamHeightPx = visibleStreamHeightPx,
+                            streamContainerHeightPx = streamContainerHeightPx,
+                            minBottomPaddingPx = effectiveTransportReservePx,
                             onContainerHeightChanged = { streamContainerHeightPx = it },
                             onCardTap = { card ->
                                 followLatestAfterJump = false
@@ -2615,7 +2615,6 @@ private fun ListeningStateCard(
                 state.isCachingPreRollAd -> appString(R.string.listening_sub_ad_caching)
                 state.abairQuota?.isExhausted == true -> appString(R.string.listening_sub_ad_quota)
                 state.isWakingServer -> appString(R.string.listening_sub_ad_waking)
-                state.didWakeColdServer -> appString(R.string.listening_sub_ad_awake)
                 else -> appString(R.string.listening_sub_ad_waiting)
             }
             val pill = when {
@@ -2658,15 +2657,14 @@ private fun ListeningStateCard(
                     appString(R.string.listening_sub_skipping_ad),
                     appString(R.string.listening_pill_skipping_ad),
                 )
-                state.didWakeColdServer -> Triple(
-                    appString(R.string.listening_headline_preparing),
-                    appString(R.string.listening_sub_awake_preparing),
-                    appString(R.string.listening_pill_awake_preparing),
-                )
                 else -> Triple(
                     appString(R.string.listening_headline_preparing),
                     appString(R.string.listening_sub_preparing),
-                    appString(R.string.listening_pill_preparing),
+                    if (state.didWakeColdServer) {
+                        appString(R.string.listening_pill_awake_preparing)
+                    } else {
+                        appString(R.string.listening_pill_preparing)
+                    },
                 )
             }
         }
@@ -3023,6 +3021,25 @@ private data class ActiveWordScrollProbe(
     val canFollow: Boolean,
 )
 
+internal fun computeStreamBottomPaddingPx(
+    streamContainerHeightPx: Int,
+    topContentPaddingPx: Int,
+    minBottomPaddingPx: Int,
+    lastItemHeightPx: Int,
+    centerSingleMusicCard: Boolean = false,
+): Int {
+    val safeMinBottom = minBottomPaddingPx.coerceAtLeast(0)
+    if (centerSingleMusicCard || streamContainerHeightPx <= 0 || lastItemHeightPx <= 0) {
+        return safeMinBottom
+    }
+    val safeTop = topContentPaddingPx.coerceAtLeast(0)
+    // Size trailing padding so maximum scroll stops the last card cleanly at topContentPaddingPx
+    // (showing only that card), while keeping at least minBottomPaddingPx for cards taller than
+    // the visible viewport so their bottom stays readable above the transport dock.
+    val stopAtTopPadding = streamContainerHeightPx - safeTop - lastItemHeightPx
+    return maxOf(safeMinBottom, stopAtTopPadding)
+}
+
 internal fun computeCenteredScrollOffsetPx(
     itemHeightPx: Int,
     visibleStreamHeightPx: Int,
@@ -3130,8 +3147,9 @@ internal suspend fun LazyListState.animateScrollToCenteredItem(
     )
     animateScrollToItem(index = idx, scrollOffset = scrollOffset)
 
-    // If the item was estimated off-screen or resized on becoming active (e.g. a multi-speaker
-    // card expanding to active typography), refine once its measured height settles.
+    // If the item was estimated off-screen, resized on becoming active, or expanded trailing
+    // padding once the last item was measured, refine once layout settles.
+    withFrameNanos { }
     withFrameNanos { }
     val measuredItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == idx } ?: return
     val refinedScrollOffset = computeCenteredScrollOffsetPx(
@@ -3140,7 +3158,10 @@ internal suspend fun LazyListState.animateScrollToCenteredItem(
         topContentPaddingPx = topContentPaddingPx,
         centerBias = centerBias,
     )
-    if (abs(refinedScrollOffset - scrollOffset) > 12) {
+    val desiredItemOffset = -refinedScrollOffset
+    val needsDown = measuredItem.offset > desiredItemOffset + 12 && canScrollForward
+    val needsUp = measuredItem.offset < desiredItemOffset - 12 && canScrollBackward
+    if (abs(refinedScrollOffset - scrollOffset) > 12 || needsDown || needsUp) {
         animateScrollToItem(index = idx, scrollOffset = refinedScrollOffset)
     }
 }
