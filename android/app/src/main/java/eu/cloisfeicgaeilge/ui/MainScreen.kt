@@ -2206,36 +2206,45 @@ private fun IdleHeroStage(
             )
         }
 
+        val tooltipWidthDp = 248.dp
+        val tooltipShadowPadDp = 12.dp
+        val tooltipWidthPx = with(density) { tooltipWidthDp.roundToPx() }
+        val tooltipShadowPadPx = with(density) { tooltipShadowPadDp.roundToPx() }
+        val sideMarginPx = with(density) { 16.dp.roundToPx() }
+        val fallbackAnchorX = if (stageWidthPx > 0) stageWidthPx * 0.35f else tooltipWidthPx * 0.35f
+        val anchorX = if (asrCenterXInRootPx > 0f) {
+            asrCenterXInRootPx - stageLeftInRootPx
+        } else {
+            fallbackAnchorX
+        }
+        val maxX = (stageWidthPx - tooltipWidthPx - sideMarginPx).coerceAtLeast(sideMarginPx)
+        val popupX = (anchorX - tooltipWidthPx * 0.35f).toInt().coerceIn(sideMarginPx, maxX)
+        val tooltipStartPx = (popupX - tooltipShadowPadPx).coerceAtLeast(0)
+        val actualPopupLeftPx = tooltipStartPx + tooltipShadowPadPx
+        val arrowCenterPx = (anchorX - actualPopupLeftPx)
+            .coerceIn(tooltipWidthPx * 0.12f, tooltipWidthPx * 0.88f)
+        val desiredBottomDp = with(density) {
+            (footerHeightPx.toDp() + 2.dp)
+                .coerceAtLeast(if (isLandscape) 20.dp else 38.dp)
+        }
+        val tooltipStartDp = with(density) { tooltipStartPx.toDp() }
+        val tooltipOuterBottomDp = (desiredBottomDp - tooltipShadowPadDp).coerceAtLeast(0.dp)
+
+        // Position outside AnimatedVisibility (with shadow padding inside) so the fade
+        // RenderNode covers the full tooltip and its elevation shadow instead of clipping
+        // offset content on the right while alpha < 1f.
         AnimatedVisibility(
             visible = showAsrTooltip,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(animationSpec = tween(durationMillis = 120)),
+            exit = fadeOut(animationSpec = tween(durationMillis = 90)),
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(
-                    bottom = with(density) {
-                        (footerHeightPx.toDp() + 2.dp)
-                            .coerceAtLeast(if (isLandscape) 20.dp else 38.dp)
-                    },
-                ),
+                .padding(start = tooltipStartDp, bottom = tooltipOuterBottomDp),
         ) {
-            val tooltipWidthPx = with(density) { 248.dp.roundToPx() }
-            val sideMarginPx = with(density) { 16.dp.roundToPx() }
-            val fallbackAnchorX = if (stageWidthPx > 0) stageWidthPx * 0.35f else tooltipWidthPx * 0.35f
-            val anchorX = if (asrCenterXInRootPx > 0f) {
-                asrCenterXInRootPx - stageLeftInRootPx
-            } else {
-                fallbackAnchorX
-            }
-            val maxX = (stageWidthPx - tooltipWidthPx - sideMarginPx).coerceAtLeast(sideMarginPx)
-            val popupX = (anchorX - tooltipWidthPx * 0.35f).toInt().coerceIn(sideMarginPx, maxX)
-            val arrowCenterPx = (anchorX - popupX)
-                .coerceIn(tooltipWidthPx * 0.12f, tooltipWidthPx * 0.88f)
-
             Column(
                 modifier = Modifier
-                    .offset { IntOffset(x = popupX, y = 0) }
-                    .width(248.dp)
+                    .padding(tooltipShadowPadDp)
+                    .width(tooltipWidthDp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
