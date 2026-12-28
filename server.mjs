@@ -17,6 +17,7 @@ import {
   sliceAdtsIntoChunks,
   stripLeadingId3,
 } from "./ad-cache.mjs";
+import { estimateIrishWordWeight } from "./publisher/word-align.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -990,7 +991,8 @@ async function detectSpokenIrishAdWithGemini(aacBuffer, durationSec) {
                 `Classify this ${durLabel}-second Irish radio advertisement.\n` +
                 `Set "hasSpokenIrish": true if a human SPEAKS Irish (Gaeilge) in the ad (even with background music or occasional English brand/website names).\n` +
                 `Set "hasSpokenIrish": false ONLY if the ENTIRE ad is spoken English, instrumental music/jingle without Irish speech, or silence.\n` +
-                `If "hasSpokenIrish" is true, also estimate when the spoken Irish starts and ends within 0.0 to ${durLabel} seconds ("speechStartSec" and "speechEndSec", to 1 decimal place), excluding leading or trailing music-only / silence-only sections.\n` +
+                `If "hasSpokenIrish" is true, also estimate when the spoken Irish starts and ends within 0.0 to ${durLabel} seconds ("speechStartSec" and "speechEndSec", to 1 decimal place), excluding ONLY true leading or trailing music-only / silence-only sections.\n` +
+                `Important: listen all the way to ${durLabel}s — ads often have a 0.5-1.5s dramatic pause before a closing tagline or sponsor message; "speechEndSec" MUST be the end of the FINAL spoken word in the clip.\n` +
                 `Return ONLY valid JSON: {"hasSpokenIrish": boolean, "category": "spoken_irish" | "music" | "spoken_english" | "silence", "speechStartSec": number, "speechEndSec": number}`,
             },
           ],
@@ -1018,6 +1020,60 @@ async function detectSpokenIrishAdWithGemini(aacBuffer, durationSec) {
     speechStartSec: Number.isFinite(sStart) ? sStart : null,
     speechEndSec: Number.isFinite(sEnd) ? sEnd : null,
   };
+}
+
+function estimateMinPlausibleAdCueMs(gaText, segDurMs) {
+  const tokens = String(gaText || "").trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return Math.min(segDurMs, 1500);
+  let totalWeight = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    const pause =
+      i === tokens.length - 1
+        ? 0
+        : /[.?!]["'»)]*$/.test(tok)
+          ? 3.6
+          : /[,;:—–]["'»)]*$/.test(tok)
+            ? 1.8
+            : 0;
+    totalWeight += estimateIrishWordWeight(tok) + pause;
+  }
+  return Math.min(segDurMs, Math.max(1500, Math.round(totalWeight * 145)));
+}
+
+export function buildGuardedAdCues(translated, { overallStartMs = 0, overallEndMs = 0 } = {}) {
+  return translated.map((seg, idx) => {
+    const segDurMs = Math.max(250, seg.endMs - seg.startMs);
+    const minPlausibleDurMs = estimateMinPlausibleAdCueMs(seg.ga, segDurMs);
+    let speechStartMs = seg.startMs;
+    let speechEndMs = seg.endMs;
+    if (idx === 0 && overallStartMs > seg.startMs + 800 && overallStartMs < seg.endMs - 1500) {
+      const maxStartMs = Math.max(seg.startMs, seg.endMs - minPlausibleDurMs);
+      const clampedStart = Math.min(overallStartMs, maxStartMs);
+      if (clampedStart > seg.startMs + 800) {
+        speechStartMs = clampedStart;
+      }
+    }
+    if (
+      idx === translated.length - 1 &&
+      overallEndMs > 0 &&
+      overallEndMs < seg.endMs - 800 &&
+      overallEndMs > speechStartMs + 1500
+    ) {
+      const widenedEnd = Math.min(seg.endMs, Math.max(overallEndMs, speechStartMs + minPlausibleDurMs));
+      speechEndMs = seg.endMs - widenedEnd <= 1800 ? seg.endMs : widenedEnd;
+    }
+    return {
+      id: idx + 1,
+      startMs: seg.startMs,
+      endMs: seg.endMs,
+      speechStartMs,
+      speechEndMs,
+      ga: seg.ga,
+      en: seg.en,
+      notes: Array.isArray(seg.notes) ? seg.notes : [],
+    };
+  });
 }
 
 async function transcribeAndCacheAd({ adId = "", tlenMs = 0, rawAudioBuf }) {
@@ -1145,30 +1201,7 @@ async function transcribeAndCacheAd({ adId = "", tlenMs = 0, rawAudioBuf }) {
       ? Math.round(gate.speechEndSec * 1000)
       : parsed.durationMs;
 
-  const cues = translated.map((seg, idx) => {
-    let speechStartMs = seg.startMs;
-    let speechEndMs = seg.endMs;
-    if (idx === 0 && overallStartMs > seg.startMs + 800 && overallStartMs < seg.endMs - 1500) {
-      speechStartMs = overallStartMs;
-    }
-    if (
-      idx === translated.length - 1 &&
-      overallEndMs < seg.endMs - 800 &&
-      overallEndMs > speechStartMs + 1500
-    ) {
-      speechEndMs = overallEndMs;
-    }
-    return {
-      id: idx + 1,
-      startMs: seg.startMs,
-      endMs: seg.endMs,
-      speechStartMs,
-      speechEndMs,
-      ga: seg.ga,
-      en: seg.en,
-      notes: Array.isArray(seg.notes) ? seg.notes : [],
-    };
-  });
+  const cues = buildGuardedAdCues(translated, { overallStartMs, overallEndMs });
 
   const entry = adSubtitleCache.upsert({
     adId: cleanAdId,

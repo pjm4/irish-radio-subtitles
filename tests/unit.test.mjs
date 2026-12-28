@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { normalizeClientIp, safeParseGeminiJson, sanitizeAbairStatus } from "../server.mjs";
+import { buildGuardedAdCues, normalizeClientIp, safeParseGeminiJson, sanitizeAbairStatus } from "../server.mjs";
 import {
   createAdSubtitleCache,
   extractAdFingerprints,
@@ -96,6 +96,43 @@ test("normalizeClientIp strips IPv4-mapped prefix and normalizes IPv6 addresses 
   assert.equal(normalizeClientIp("2001:0db8:abcd:0012:1111:2222:3333:4444"), "2001:0db8:abcd:0012::/64");
   assert.equal(normalizeClientIp("fe80::1%eth0"), "fe80:0000:0000:0000::/64");
   assert.equal(normalizeClientIp(""), "unknown");
+});
+
+test("buildGuardedAdCues prevents premature Gemini speechEndSec cutoff on dense closing cues while keeping real trailing music trims", () => {
+  // Dense 40s RSA closing cue where Gemini stopped at a 0.7s mid-ad pause (36.6s) before the final tagline
+  const rsaCues = buildGuardedAdCues(
+    [
+      { id: 1, startMs: 0, endMs: 10008, ga: "An bhfuil tú ag foghlaim na tiomána?", en: "Are you learning to drive?", notes: [] },
+      {
+        id: 2,
+        startMs: 30023,
+        endMs: 39938,
+        ga: "Ach amháin má tá ceadúnas iomlán bailí tiomána agat. Tuilleadh eolais ag RSA ponc i.e. Teachtaireacht ón Údarás um Shábháilteacht ar Bhóithre.",
+        en: "Unless you have a full valid driving license.",
+        notes: ["ach amháin = except / unless"],
+      },
+    ],
+    { overallStartMs: 0, overallEndMs: 36600 }
+  );
+  assert.equal(rsaCues[1].speechStartMs, 30023);
+  assert.equal(rsaCues[1].speechEndMs, 39938);
+
+  // Genuine trailing silence/jingle on a 25s ad inside a 30s block stays trimmed at 24.5s
+  const saorviewCues = buildGuardedAdCues(
+    [
+      {
+        id: 1,
+        startMs: 20016,
+        endMs: 29954,
+        ga: "Ach uair amháin chun an seirbhís seo a fháil beidh ceadúnas teilifíse agus aeróg ag teastáil.",
+        en: "But once to get this service a TV license and aerial will be needed.",
+        notes: [],
+      },
+    ],
+    { overallStartMs: 0, overallEndMs: 24500 }
+  );
+  assert.equal(saorviewCues[0].speechStartMs, 20016);
+  assert.equal(saorviewCues[0].speechEndMs, 24500);
 });
 
 test("ad-cache parses 48 kHz ADTS, slices proportionally by sample rate, matches fingerprints, and evicts LRU > 80", () => {
