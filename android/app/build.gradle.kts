@@ -46,8 +46,8 @@ val configuredStreamUrl: String = localConfig(
     "CLOIS_STREAM_URL",
     "https://www.rte.ie/manifests/rnag.m3u8",
 )
-val configuredVersionCode: Int = localConfig("CLOIS_VERSION_CODE", "4").toIntOrNull()?.coerceAtLeast(1) ?: 4
-val configuredVersionName: String = localConfig("CLOIS_VERSION_NAME", "0.1.3").ifBlank { "0.1.3" }
+val configuredVersionCode: Int = localConfig("CLOIS_VERSION_CODE", "5").toIntOrNull()?.coerceAtLeast(1) ?: 5
+val configuredVersionName: String = localConfig("CLOIS_VERSION_NAME", "0.1.4").ifBlank { "0.1.4" }
 val configuredBuildId: String = localConfig("CLOIS_BUILD_ID", "")
 val releaseStoreFilePath: String = localConfig("CLOIS_RELEASE_STORE_FILE", "")
 val releaseStorePassword: String = localConfig("CLOIS_RELEASE_STORE_PASSWORD", "")
