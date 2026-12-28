@@ -1046,25 +1046,13 @@ internal fun SettingsSheetContent(
                             modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = appString(R.string.settings_build_info_title),
-                                    fontFamily = CloisFonts.RedHatDisplay,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.onSurface,
-                                )
-                                Text(
-                                    text = "v$appVersionShort",
-                                    fontFamily = CloisFonts.RedditMono,
-                                    fontSize = 12.sp,
-                                    color = colors.onSurfaceVariant,
-                                )
-                            }
+                            Text(
+                                text = appString(R.string.settings_build_info_title),
+                                fontFamily = CloisFonts.RedHatDisplay,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.onSurface,
+                            )
                             BuildInfoRow(label = appString(R.string.settings_build_app), value = appBuild)
                             BuildInfoRow(
                                 label = appString(R.string.settings_build_server),

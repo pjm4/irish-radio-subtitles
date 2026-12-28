@@ -60,13 +60,10 @@ val hasReleaseSigning: Boolean = releaseStoreFilePath.isNotBlank() &&
     releaseKeyPassword.isNotBlank()
 
 // Debug builds include timestamp + short git SHA for on-device diagnostics;
-// release builds use a deterministic build ID for reproducible APK/AAB output.
-val debugBuildId: String = run {
-    val ts = DateTimeFormatter.ofPattern("yyyyMMdd.HHmm'Z'")
-        .withZone(ZoneOffset.UTC)
-        .format(Instant.now())
+// release builds use a deterministic Play version + short git SHA for reproducible output.
+val buildGitSha: String = run {
     val repoRoot = rootProject.projectDir.parentFile ?: rootProject.projectDir
-    val gitSha = runCatching {
+    runCatching {
         val proc = ProcessBuilder("git", "rev-parse", "--short", "HEAD")
             .directory(repoRoot)
             .redirectErrorStream(true)
@@ -74,9 +71,17 @@ val debugBuildId: String = run {
         val out = proc.inputStream.bufferedReader().readText().trim()
         if (proc.waitFor() == 0 && Regex("^[0-9a-fA-F]{4,16}$").matches(out)) out else ""
     }.getOrDefault("")
-    if (gitSha.isNotEmpty()) "$ts-$gitSha" else ts
 }
-val releaseBuildId: String = configuredBuildId.ifBlank { "v$configuredVersionName" }
+val debugBuildId: String = run {
+    val ts = DateTimeFormatter.ofPattern("yyyyMMdd.HHmm'Z'")
+        .withZone(ZoneOffset.UTC)
+        .format(Instant.now())
+    if (buildGitSha.isNotEmpty()) "$ts-$buildGitSha" else ts
+}
+val releaseBuildId: String = configuredBuildId.ifBlank {
+    val playVersion = "$configuredVersionCode ($configuredVersionName)"
+    if (buildGitSha.isNotEmpty()) "$playVersion · $buildGitSha" else playVersion
+}
 
 android {
     namespace = "eu.cloisfeicgaeilge"
