@@ -123,7 +123,9 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
@@ -315,6 +317,122 @@ internal fun AnimatedWaveformBars(
     }
 }
 
+internal class ActiveCardWordBounds {
+    var cardKey: String? = null
+        private set
+    private var topPx: IntArray = IntArray(0)
+    private var bottomPx: IntArray = IntArray(0)
+    var layoutVersion: Int by mutableIntStateOf(0)
+        private set
+
+    fun bindCard(key: String, wordCount: Int) {
+        if (cardKey == key && topPx.size == wordCount) return
+        cardKey = key
+        topPx = IntArray(wordCount) { Int.MIN_VALUE }
+        bottomPx = IntArray(wordCount) { Int.MIN_VALUE }
+        layoutVersion++
+    }
+
+    fun recordWord(key: String, wordCount: Int, wordIndex: Int, top: Int, bottom: Int) {
+        if (wordIndex !in 0 until wordCount) return
+        if (cardKey != key || topPx.size != wordCount) {
+            cardKey = key
+            topPx = IntArray(wordCount) { Int.MIN_VALUE }
+            bottomPx = IntArray(wordCount) { Int.MIN_VALUE }
+        }
+        if (topPx[wordIndex] != top || bottomPx[wordIndex] != bottom) {
+            topPx[wordIndex] = top
+            bottomPx[wordIndex] = bottom
+            layoutVersion++
+        }
+    }
+
+    fun wordBounds(key: String, wordIndex: Int): Pair<Int, Int>? {
+        if (cardKey != key || wordIndex !in topPx.indices) return null
+        val t = topPx[wordIndex]
+        val b = bottomPx[wordIndex]
+        if (t == Int.MIN_VALUE || b == Int.MIN_VALUE) return null
+        return t to b
+    }
+
+    fun rangeBounds(key: String, range: IntRange): Pair<Int, Int>? {
+        if (cardKey != key || range.isEmpty()) return null
+        var minTop = Int.MAX_VALUE
+        var maxBottom = Int.MIN_VALUE
+        for (i in range) {
+            if (i !in topPx.indices) return null
+            val t = topPx[i]
+            val b = bottomPx[i]
+            if (t == Int.MIN_VALUE || b == Int.MIN_VALUE) return null
+            if (t < minTop) minTop = t
+            if (b > maxBottom) maxBottom = b
+        }
+        return if (minTop <= maxBottom) minTop to maxBottom else null
+    }
+}
+
+private val SENTENCE_END_PUNCT_REGEX = Regex("[.?!…][\"'»)\\]]*$")
+
+internal fun isWordActiveAt(
+    timings: List<WordTiming>,
+    wordIndex: Int,
+    cardStartUtcMs: Long,
+    syncedUtcMs: Long,
+): Boolean {
+    if (wordIndex !in timings.indices) return false
+    val wt = timings[wordIndex]
+    val isLeadInFirstWord = wordIndex == 0 &&
+        wt.startUtcMs <= cardStartUtcMs + 100L &&
+        syncedUtcMs >= cardStartUtcMs - 400L &&
+        syncedUtcMs < wt.startUtcMs
+    return (syncedUtcMs >= wt.startUtcMs &&
+        (syncedUtcMs < wt.endUtcMs || (wordIndex == timings.lastIndex && syncedUtcMs <= wt.endUtcMs))) ||
+        isLeadInFirstWord
+}
+
+internal fun findActiveWordIndex(
+    timings: List<WordTiming>,
+    cardStartUtcMs: Long,
+    syncedUtcMs: Long,
+): Int {
+    if (timings.isEmpty()) return -1
+    for (i in timings.lastIndex downTo 0) {
+        if (isWordActiveAt(timings, i, cardStartUtcMs, syncedUtcMs)) return i
+    }
+    return -1
+}
+
+internal fun findSentenceWordRange(
+    timings: List<WordTiming>,
+    turnSlices: List<eu.cloisfeicgaeilge.data.SpeakerTurnSlice>,
+    wordIndex: Int,
+): IntRange {
+    if (timings.isEmpty() || wordIndex !in timings.indices) return IntRange.EMPTY
+    val containingTurn = if (turnSlices.size >= 2) {
+        turnSlices.firstOrNull { wordIndex in it.startWordIndex until it.endWordIndexExclusive }
+    } else {
+        null
+    }
+    val turnStart = containingTurn?.startWordIndex ?: 0
+    val turnEndExclusive = containingTurn?.endWordIndexExclusive ?: timings.size
+
+    var start = turnStart
+    for (i in (wordIndex - 1) downTo turnStart) {
+        if (SENTENCE_END_PUNCT_REGEX.containsMatchIn(timings[i].token.trim())) {
+            start = i + 1
+            break
+        }
+    }
+    var end = turnEndExclusive - 1
+    for (i in wordIndex until turnEndExclusive) {
+        if (SENTENCE_END_PUNCT_REGEX.containsMatchIn(timings[i].token.trim())) {
+            end = i
+            break
+        }
+    }
+    return if (start <= end) start..end else wordIndex..wordIndex
+}
+
 @Composable
 internal fun SubtitleEditorialStream(
     cards: List<DisplayCard>,
@@ -337,6 +455,7 @@ internal fun SubtitleEditorialStream(
     onCardDoubleTap: (DisplayCard) -> Unit,
     onWordClick: (DisplayCard, String) -> Unit,
     onPhraseNoteClick: (DisplayCard, String) -> Unit,
+    activeWordBounds: ActiveCardWordBounds? = null,
     isLandscape: Boolean = false,
     landscapeTranslationOpen: Boolean = true,
     modifier: Modifier = Modifier,
@@ -444,6 +563,7 @@ internal fun SubtitleEditorialStream(
                     animateWaveforms = animateWaveforms,
                     gestureHintsEnabled = gestureHintsEnabled,
                     inspectedWord = cardInspectedWord,
+                    activeWordBounds = if (isActive && wordHighlightingEnabled) activeWordBounds else null,
                     isLandscape = isLandscape,
                     landscapeTranslationOpen = landscapeTranslationOpen,
                     landscapeEnglishColumnWidthDp = landscapeEnglishColumnWidthDp,
@@ -511,6 +631,7 @@ private fun EditorialSubtitleCard(
     animateWaveforms: Boolean,
     gestureHintsEnabled: Boolean,
     inspectedWord: InspectedWord?,
+    activeWordBounds: ActiveCardWordBounds? = null,
     isLandscape: Boolean = false,
     landscapeTranslationOpen: Boolean = true,
     landscapeEnglishColumnWidthDp: Dp = 280.dp,
@@ -600,6 +721,31 @@ private fun EditorialSubtitleCard(
     val turnSlices = remember(card.primarySegment, timings.size) {
         buildSpeakerTurnSlices(timings.size, card.primarySegment.speakerTurns)
     }
+    val cardCoordsRef = remember(card.key) {
+        object {
+            var value: LayoutCoordinates? = null
+        }
+    }
+    val reportWordPlaced: ((Int, LayoutCoordinates) -> Unit)? = if (isActive && activeWordBounds != null) {
+        remember(card.key, timings.size, activeWordBounds) {
+            { wordIndex, wordCoords ->
+                val parent = cardCoordsRef.value
+                if (parent != null && parent.isAttached && wordCoords.isAttached) {
+                    val top = parent.localPositionOf(wordCoords, Offset.Zero).y.roundToInt()
+                    val bottom = top + wordCoords.size.height
+                    activeWordBounds.recordWord(
+                        key = card.key,
+                        wordCount = timings.size,
+                        wordIndex = wordIndex,
+                        top = top,
+                        bottom = bottom,
+                    )
+                }
+            }
+        }
+    } else {
+        null
+    }
 
     Surface(
         color = cardBg,
@@ -618,6 +764,12 @@ private fun EditorialSubtitleCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .onPlaced { coords ->
+                    cardCoordsRef.value = coords
+                    if (isActive && activeWordBounds != null) {
+                        activeWordBounds.bindCard(card.key, timings.size)
+                    }
+                }
                 .padding(
                     horizontal = if (isActive) 20.dp else 16.dp,
                     vertical = when {
@@ -775,6 +927,7 @@ private fun EditorialSubtitleCard(
                             fontSizeSp = if (isActive) 22.sp else 17.sp,
                             lineHeightSp = if (isActive) 30.sp else 24.sp,
                             onWordClick = onWordClick,
+                            onWordPlaced = reportWordPlaced,
                         )
                     }
 
@@ -837,6 +990,7 @@ private fun EditorialSubtitleCard(
                     fontSizeSp = if (isActive) 19.5.sp else 16.sp,
                     lineHeightSp = if (isActive) 26.sp else 23.sp,
                     onWordClick = onWordClick,
+                    onWordPlaced = reportWordPlaced,
                 )
 
                 // English Translation Block
@@ -913,6 +1067,7 @@ private fun IrishTranscriptContent(
     fontSizeSp: androidx.compose.ui.unit.TextUnit,
     lineHeightSp: androidx.compose.ui.unit.TextUnit,
     onWordClick: (String) -> Unit,
+    onWordPlaced: ((Int, LayoutCoordinates) -> Unit)? = null,
 ) {
     val colors = CloisTheme.colors
     if (turnSlices.size >= 2) {
@@ -960,6 +1115,7 @@ private fun IrishTranscriptContent(
                     fontSizeSp = fontSizeSp,
                     lineHeightSp = lineHeightSp,
                     onWordClick = onWordClick,
+                    onWordPlaced = onWordPlaced,
                     modifier = Modifier
                         .fillMaxWidth()
                         .drawBehind {
@@ -990,6 +1146,7 @@ private fun IrishTranscriptContent(
             fontSizeSp = fontSizeSp,
             lineHeightSp = lineHeightSp,
             onWordClick = onWordClick,
+            onWordPlaced = onWordPlaced,
         )
     }
 }
@@ -1053,6 +1210,7 @@ private fun WordFlowBlock(
     fontSizeSp: androidx.compose.ui.unit.TextUnit,
     lineHeightSp: androidx.compose.ui.unit.TextUnit,
     onWordClick: (String) -> Unit,
+    onWordPlaced: ((Int, LayoutCoordinates) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = CloisTheme.colors
@@ -1063,15 +1221,8 @@ private fun WordFlowBlock(
     ) {
         for (wordIndex in startIndex until endIndexExclusive) {
             val wt = timings[wordIndex]
-            val isLeadInFirstWord = wordIndex == 0 &&
-                wt.startUtcMs <= cardStartUtcMs + 100L &&
-                syncedUtcMs >= cardStartUtcMs - 400L &&
-                syncedUtcMs < wt.startUtcMs
-            val isCurrentWord = wordHighlightingEnabled && isActive && (
-                (syncedUtcMs >= wt.startUtcMs &&
-                    (syncedUtcMs < wt.endUtcMs || (wordIndex == timings.lastIndex && syncedUtcMs <= wt.endUtcMs))) ||
-                    isLeadInFirstWord
-                )
+            val isCurrentWord = wordHighlightingEnabled && isActive &&
+                isWordActiveAt(timings, wordIndex, cardStartUtcMs, syncedUtcMs)
             val isSelectedWord = inspectedWord != null &&
                 wt.token.contains(inspectedWord.surface, ignoreCase = true)
             val wordBg by animateColorAsState(
@@ -1101,6 +1252,13 @@ private fun WordFlowBlock(
                 lineHeight = lineHeightSp,
                 color = wordColor,
                 modifier = Modifier
+                    .then(
+                        if (onWordPlaced != null) {
+                            Modifier.onPlaced { onWordPlaced(wordIndex, it) }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .clip(RoundedCornerShape(7.dp))
                     .background(wordBg)
                     .clickable { onWordClick(wt.token) }

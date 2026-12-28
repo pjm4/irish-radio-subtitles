@@ -27,7 +27,7 @@
     <string name="action_listen_live">Listen Live</string>
     <string name="action_close">Close</string>
     <string name="action_retry">Retry</string>
-    <string name="tooltip_settings_error">Settings · Feed issue</string>
+    <string name="tooltip_settings_quota_exhausted">Settings · Daily subtitle quota reached</string>
     <string name="tooltip_settings_low_quota">Settings · Daily subtitle quota low</string>
     <string name="tooltip_settings_default">Settings, theme &amp; daily quota</string>
     <string name="cd_settings_low_quota">Settings (low or exhausted token quota)</string>

@@ -27,7 +27,7 @@
     <string name="action_listen_live">Éist Beo</string>
     <string name="action_close">Dún</string>
     <string name="action_retry">Atriail</string>
-    <string name="tooltip_settings_error">Socruithe · Fadhb leis an bhfotha</string>
+    <string name="tooltip_settings_quota_exhausted">Socruithe · Cuóta laethúil na bhfotheideal sroichte</string>
     <string name="tooltip_settings_low_quota">Socruithe · Cuóta laethúil na bhfotheideal íseal</string>
     <string name="tooltip_settings_default">Socruithe, téama agus cuóta laethúil</string>
     <string name="cd_settings_low_quota">Socruithe (cuóta comharthaí íseal nó ídithe)</string>

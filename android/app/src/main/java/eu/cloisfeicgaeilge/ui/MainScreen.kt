@@ -31,8 +31,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -109,6 +111,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -181,6 +184,7 @@ import eu.cloisfeicgaeilge.BuildConfig
 import eu.cloisfeicgaeilge.R
 import eu.cloisfeicgaeilge.data.AbairQuota
 import eu.cloisfeicgaeilge.data.InspectedWord
+import eu.cloisfeicgaeilge.data.buildSpeakerTurnSlices
 import eu.cloisfeicgaeilge.data.computeWordTimings
 import eu.cloisfeicgaeilge.player.AudioLevelSource
 import eu.cloisfeicgaeilge.player.AudioLevels
@@ -349,10 +353,32 @@ internal fun MainScreenContent(
     val gestureHintsEnabled = !state.coachHintsDismissed
     val transportReserveDp = if (isLandscapeSubtitleMode) 68.dp else 124.dp
     val streamTopPaddingDp = if (isLandscapeSubtitleMode) 12.dp else 10.dp
-    val visibleStreamHeightPx = (streamContainerHeightPx - with(density) { transportReserveDp.roundToPx() })
+    var dockHeightPx by remember(isLandscapeSubtitleMode) { mutableIntStateOf(0) }
+    val measuredDockReservePx = if (dockHeightPx > 0) {
+        dockHeightPx + with(density) { 8.dp.roundToPx() }
+    } else {
+        0
+    }
+    val effectiveTransportReservePx = maxOf(
+        with(density) { transportReserveDp.roundToPx() },
+        measuredDockReservePx,
+    )
+    val visibleStreamHeightPx = (streamContainerHeightPx - effectiveTransportReservePx)
         .coerceAtLeast(0)
     val streamTopPaddingPx = with(density) { streamTopPaddingDp.roundToPx() }
     val activeCenterBias = if (isLandscapeSubtitleMode) 0.50f else 0.44f
+
+    val activeWordBounds = remember { ActiveCardWordBounds() }
+    var activeCardScrollCount by remember { mutableIntStateOf(0) }
+    var userManuallyScrolledActiveCard by remember { mutableStateOf(false) }
+
+    LaunchedEffect(listState.interactionSource) {
+        listState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) {
+                userManuallyScrolledActiveCard = true
+            }
+        }
+    }
 
     // Re-center active card after orientation or viewport height change (e.g., rotating to landscape)
     var lastCenteredHeightPx by remember { mutableIntStateOf(0) }
@@ -367,12 +393,20 @@ internal fun MainScreenContent(
         val key = displayedActiveCardKey ?: return@LaunchedEffect
         val idx = displayedCards.indexOfFirst { it.key == key }
         if (idx < 0) return@LaunchedEffect
-        listState.animateScrollToCenteredItem(
-            idx = idx,
-            visibleStreamHeightPx = visibleStreamHeightPx,
-            topContentPaddingPx = streamTopPaddingPx,
-            centerBias = activeCenterBias,
-        )
+        if (orientationChanged) {
+            userManuallyScrolledActiveCard = false
+        }
+        activeCardScrollCount++
+        try {
+            listState.animateScrollToCenteredItem(
+                idx = idx,
+                visibleStreamHeightPx = visibleStreamHeightPx,
+                topContentPaddingPx = streamTopPaddingPx,
+                centerBias = activeCenterBias,
+            )
+        } finally {
+            activeCardScrollCount = (activeCardScrollCount - 1).coerceAtLeast(0)
+        }
     }
 
     LaunchedEffect(landscapeTranslationOpen) {
@@ -382,13 +416,19 @@ internal fun MainScreenContent(
         if (idx < 0) return@LaunchedEffect
         val isActiveVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == idx }
         if (!isActiveVisible) return@LaunchedEffect
-        delay(150)
-        listState.animateScrollToCenteredItem(
-            idx = idx,
-            visibleStreamHeightPx = visibleStreamHeightPx,
-            topContentPaddingPx = streamTopPaddingPx,
-            centerBias = activeCenterBias,
-        )
+        userManuallyScrolledActiveCard = false
+        delay(270)
+        activeCardScrollCount++
+        try {
+            listState.animateScrollToCenteredItem(
+                idx = idx,
+                visibleStreamHeightPx = visibleStreamHeightPx,
+                topContentPaddingPx = streamTopPaddingPx,
+                centerBias = activeCenterBias,
+            )
+        } finally {
+            activeCardScrollCount = (activeCardScrollCount - 1).coerceAtLeast(0)
+        }
     }
 
     // Auto-scroll to active card centered in the rolling viewport; scroll to a music section
@@ -398,6 +438,7 @@ internal fun MainScreenContent(
         if (showEmptyCenter) {
             scrolledMusicKeys.clear()
             lastAutoScrolledCardWasMusic = false
+            userManuallyScrolledActiveCard = false
             return@LaunchedEffect
         }
         val key = displayedActiveCardKey ?: return@LaunchedEffect
@@ -407,6 +448,7 @@ internal fun MainScreenContent(
         if (!card.isMusicGroup) {
             scrolledMusicKeys.clear()
             lastAutoScrolledCardWasMusic = false
+            userManuallyScrolledActiveCard = false
         } else if (!followLatestAfterJump) {
             if (scrolledMusicKeys.contains(key) || lastAutoScrolledCardWasMusic) {
                 scrolledMusicKeys.add(key)
@@ -415,17 +457,129 @@ internal fun MainScreenContent(
             }
             scrolledMusicKeys.add(key)
             lastAutoScrolledCardWasMusic = true
+            userManuallyScrolledActiveCard = false
         } else {
             scrolledMusicKeys.add(key)
             lastAutoScrolledCardWasMusic = true
+            userManuallyScrolledActiveCard = false
         }
         followLatestAfterJump = false
-        listState.animateScrollToCenteredItem(
-            idx = idx,
-            visibleStreamHeightPx = visibleStreamHeightPx,
-            topContentPaddingPx = streamTopPaddingPx,
-            centerBias = activeCenterBias,
-        )
+        activeCardScrollCount++
+        try {
+            listState.animateScrollToCenteredItem(
+                idx = idx,
+                visibleStreamHeightPx = visibleStreamHeightPx,
+                topContentPaddingPx = streamTopPaddingPx,
+                centerBias = activeCenterBias,
+            )
+        } finally {
+            activeCardScrollCount = (activeCardScrollCount - 1).coerceAtLeast(0)
+        }
+    }
+
+    // Keep the sentence containing the currently highlighted word in view inside tall cards
+    // (especially multi-speaker dialogue turns in landscape) without fighting manual user scrolling.
+    val activeCard = remember(displayedCards, displayedActiveCardKey) {
+        displayedActiveCardKey?.let { key -> displayedCards.firstOrNull { it.key == key } }
+    }
+    val activeCardTimings = remember(activeCard?.primarySegment) {
+        val card = activeCard
+        if (card != null && !card.isMusicGroup && !card.isMissedGap) {
+            computeWordTimings(card.primarySegment)
+        } else {
+            emptyList()
+        }
+    }
+    val activeCardTurnSlices = remember(activeCard?.primarySegment, activeCardTimings.size) {
+        val card = activeCard
+        if (card != null && activeCardTimings.isNotEmpty()) {
+            buildSpeakerTurnSlices(activeCardTimings.size, card.primarySegment.speakerTurns)
+        } else {
+            emptyList()
+        }
+    }
+    val activeWordIndex = if (
+        !showEmptyCenter &&
+        state.wordHighlightingEnabled &&
+        activeCard != null &&
+        activeCardTimings.isNotEmpty()
+    ) {
+        findActiveWordIndex(activeCardTimings, activeCard.startUtcMs, displayedSyncedUtcMs)
+    } else {
+        -1
+    }
+    val activeSentenceRange = remember(activeCardTimings, activeCardTurnSlices, activeWordIndex) {
+        findSentenceWordRange(activeCardTimings, activeCardTurnSlices, activeWordIndex)
+    }
+    val latestDisplayedCards by rememberUpdatedState(displayedCards)
+    val latestActiveWordIndex by rememberUpdatedState(activeWordIndex)
+    val latestSentenceRange by rememberUpdatedState(activeSentenceRange)
+    val latestVisibleStreamHeightPx by rememberUpdatedState(visibleStreamHeightPx)
+    val latestStreamTopPaddingPx by rememberUpdatedState(streamTopPaddingPx)
+    val latestInspectedWord by rememberUpdatedState(state.inspectedWord)
+    val wordFollowTopMarginPx = with(density) { 8.dp.roundToPx() }
+    val wordFollowBottomMarginPx = with(density) { 10.dp.roundToPx() }
+    val wordFollowDeadzonePx = with(density) { 4.dp.roundToPx() }
+
+    LaunchedEffect(displayedActiveCardKey, showEmptyCenter, state.wordHighlightingEnabled) {
+        val cardKey = displayedActiveCardKey
+        if (showEmptyCenter || !state.wordHighlightingEnabled || cardKey == null) return@LaunchedEffect
+        var blockedScrollKey: Any? = null
+        snapshotFlow {
+            ActiveWordScrollProbe(
+                wordIndex = latestActiveWordIndex,
+                sentenceRange = latestSentenceRange,
+                layoutVersion = activeWordBounds.layoutVersion,
+                visibleHeightPx = latestVisibleStreamHeightPx,
+                topPaddingPx = latestStreamTopPaddingPx,
+                canFollow = activeCardScrollCount == 0 &&
+                    !userManuallyScrolledActiveCard &&
+                    !listState.isScrollInProgress &&
+                    latestInspectedWord == null,
+            )
+        }.collect { probe ->
+            if (!probe.canFollow || probe.wordIndex < 0 || probe.sentenceRange.isEmpty() || probe.visibleHeightPx <= 0) {
+                return@collect
+            }
+            val idx = latestDisplayedCards.indexOfFirst { it.key == cardKey }
+            if (idx < 0) return@collect
+            val visibleItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == idx }
+                ?: return@collect
+            val wordBoundsPx = activeWordBounds.wordBounds(cardKey, probe.wordIndex) ?: return@collect
+            val sentenceBoundsPx = activeWordBounds.rangeBounds(cardKey, probe.sentenceRange) ?: wordBoundsPx
+            val cardTopY = probe.topPaddingPx + visibleItem.offset
+            val cardBottomY = cardTopY + visibleItem.size
+            val viewportTopY = probe.topPaddingPx + wordFollowTopMarginPx
+            val viewportBottomY = probe.visibleHeightPx - wordFollowBottomMarginPx
+            val deltaPx = computeKeepInViewScrollDeltaPx(
+                cardTopY = cardTopY,
+                cardBottomY = cardBottomY,
+                sentenceTopY = cardTopY + sentenceBoundsPx.first,
+                sentenceBottomY = cardTopY + sentenceBoundsPx.second,
+                wordTopY = cardTopY + wordBoundsPx.first,
+                wordBottomY = cardTopY + wordBoundsPx.second,
+                viewportTopY = viewportTopY,
+                viewportBottomY = viewportBottomY,
+                deadzonePx = wordFollowDeadzonePx,
+            )
+            if (deltaPx == 0) {
+                blockedScrollKey = null
+                return@collect
+            }
+            if ((deltaPx > 0 && !listState.canScrollForward) || (deltaPx < 0 && !listState.canScrollBackward)) {
+                return@collect
+            }
+            val attemptKey = listOf(probe.sentenceRange, wordBoundsPx, probe.layoutVersion, probe.visibleHeightPx)
+            if (attemptKey == blockedScrollKey) return@collect
+            val consumed = listState.animateScrollBy(
+                value = deltaPx.toFloat(),
+                animationSpec = tween(
+                    durationMillis = 260,
+                    easing = CubicBezierEasing(0.2f, 0f, 0f, 1f),
+                ),
+            )
+            blockedScrollKey = if (abs(consumed) < 1f) attemptKey else null
+        }
     }
 
     // Explicit Go Live tap: immediately scroll to active card or very end of transcript
@@ -433,16 +587,22 @@ internal fun MainScreenContent(
         if (jumpToLiveScrollTick == 0 || showEmptyCenter) return@LaunchedEffect
         scrolledMusicKeys.clear()
         lastAutoScrolledCardWasMusic = false
+        userManuallyScrolledActiveCard = false
         followLatestAfterJump = true
         if (state.cards.isNotEmpty()) {
             val activeIdx = state.activeCardKey?.let { k -> state.cards.indexOfFirst { it.key == k } } ?: -1
             val targetIdx = if (activeIdx >= 0) activeIdx else state.cards.lastIndex
-            listState.animateScrollToCenteredItem(
-                idx = targetIdx,
-                visibleStreamHeightPx = visibleStreamHeightPx,
-                topContentPaddingPx = streamTopPaddingPx,
-                centerBias = activeCenterBias,
-            )
+            activeCardScrollCount++
+            try {
+                listState.animateScrollToCenteredItem(
+                    idx = targetIdx,
+                    visibleStreamHeightPx = visibleStreamHeightPx,
+                    topContentPaddingPx = streamTopPaddingPx,
+                    centerBias = activeCenterBias,
+                )
+            } finally {
+                activeCardScrollCount = (activeCardScrollCount - 1).coerceAtLeast(0)
+            }
         }
     }
 
@@ -451,24 +611,34 @@ internal fun MainScreenContent(
         if (!showEmptyCenter && followLatestAfterJump && state.cards.isNotEmpty()) {
             val activeIdx = state.activeCardKey?.let { k -> state.cards.indexOfFirst { it.key == k } } ?: -1
             val targetIdx = if (activeIdx >= 0) activeIdx else state.cards.lastIndex
-            listState.animateScrollToCenteredItem(
-                idx = targetIdx,
-                visibleStreamHeightPx = visibleStreamHeightPx,
-                topContentPaddingPx = streamTopPaddingPx,
-                centerBias = activeCenterBias,
-            )
+            activeCardScrollCount++
+            try {
+                listState.animateScrollToCenteredItem(
+                    idx = targetIdx,
+                    visibleStreamHeightPx = visibleStreamHeightPx,
+                    topContentPaddingPx = streamTopPaddingPx,
+                    centerBias = activeCenterBias,
+                )
+            } finally {
+                activeCardScrollCount = (activeCardScrollCount - 1).coerceAtLeast(0)
+            }
         }
     }
 
     val isQuotaExhausted = state.abairQuota?.isExhausted == true
     LaunchedEffect(isQuotaExhausted, showEmptyCenter) {
         if (isQuotaExhausted && !showEmptyCenter) {
-            listState.animateScrollToCenteredItem(
-                idx = state.cards.size,
-                visibleStreamHeightPx = visibleStreamHeightPx,
-                topContentPaddingPx = streamTopPaddingPx,
-                centerBias = activeCenterBias,
-            )
+            activeCardScrollCount++
+            try {
+                listState.animateScrollToCenteredItem(
+                    idx = state.cards.size,
+                    visibleStreamHeightPx = visibleStreamHeightPx,
+                    topContentPaddingPx = streamTopPaddingPx,
+                    centerBias = activeCenterBias,
+                )
+            } finally {
+                activeCardScrollCount = (activeCardScrollCount - 1).coerceAtLeast(0)
+            }
         }
     }
 
@@ -522,8 +692,7 @@ internal fun MainScreenContent(
         topBar = {
             if (!isLandscapeSubtitleMode) {
                 BrandHeader(
-                    isLowQuota = state.abairQuota?.isLow == true,
-                    hasError = hasError,
+                    badgeState = resolveSettingsBadgeState(state.abairQuota),
                     compact = isLandscape,
                     onOpenSettings = onOpenSettings,
                 )
@@ -611,14 +780,17 @@ internal fun MainScreenContent(
                             onContainerHeightChanged = { streamContainerHeightPx = it },
                             onCardTap = { card ->
                                 followLatestAfterJump = false
+                                userManuallyScrolledActiveCard = false
                                 onCardTap(card)
                             },
                             onCardDoubleTap = { card ->
                                 followLatestAfterJump = false
+                                userManuallyScrolledActiveCard = false
                                 onCardDoubleTap(card)
                             },
                             onWordClick = onWordClick,
                             onPhraseNoteClick = onPhraseNoteClick,
+                            activeWordBounds = activeWordBounds,
                             isLandscape = true,
                             landscapeTranslationOpen = landscapeTranslationOpen,
                             modifier = Modifier
@@ -674,14 +846,17 @@ internal fun MainScreenContent(
                         },
                         onBack10 = {
                             followLatestAfterJump = false
+                            userManuallyScrolledActiveCard = false
                             onBack10()
                         },
                         onScrubBehindSec = { sec ->
                             followLatestAfterJump = sec <= 1
+                            userManuallyScrolledActiveCard = false
                             onScrubBehindSec(sec)
                             if (sec <= 1) jumpToLiveScrollTick++
                         },
                         onJumpLive = {
+                            userManuallyScrolledActiveCard = false
                             onJumpLive()
                             jumpToLiveScrollTick++
                         },
@@ -693,6 +868,7 @@ internal fun MainScreenContent(
                         },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
+                            .onSizeChanged { dockHeightPx = it.height }
                             .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
                     )
                 }
@@ -782,14 +958,17 @@ internal fun MainScreenContent(
                             onContainerHeightChanged = { streamContainerHeightPx = it },
                             onCardTap = { card ->
                                 followLatestAfterJump = false
+                                userManuallyScrolledActiveCard = false
                                 onCardTap(card)
                             },
                             onCardDoubleTap = { card ->
                                 followLatestAfterJump = false
+                                userManuallyScrolledActiveCard = false
                                 onCardDoubleTap(card)
                             },
                             onWordClick = onWordClick,
                             onPhraseNoteClick = onPhraseNoteClick,
+                            activeWordBounds = activeWordBounds,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth(),
@@ -810,20 +989,24 @@ internal fun MainScreenContent(
                     },
                     onBack10 = {
                         followLatestAfterJump = false
+                        userManuallyScrolledActiveCard = false
                         onBack10()
                     },
                     onScrubBehindSec = { sec ->
                         followLatestAfterJump = sec <= 1
+                        userManuallyScrolledActiveCard = false
                         onScrubBehindSec(sec)
                         if (sec <= 1) jumpToLiveScrollTick++
                     },
                     onJumpLive = {
+                        userManuallyScrolledActiveCard = false
                         onJumpLive()
                         jumpToLiveScrollTick++
                     },
                     onCycleSpeed = onCycleSpeed,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .onSizeChanged { dockHeightPx = it.height }
                         .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
                 )
             }
@@ -974,10 +1157,17 @@ private fun LandscapeImmersiveSystemBars(enabled: Boolean) {
     }
 }
 
+internal enum class SettingsBadgeState { NONE, LOW_QUOTA, QUOTA_EXHAUSTED }
+
+internal fun resolveSettingsBadgeState(abairQuota: AbairQuota?): SettingsBadgeState = when {
+    abairQuota?.isExhausted == true -> SettingsBadgeState.QUOTA_EXHAUSTED
+    abairQuota?.isLow == true -> SettingsBadgeState.LOW_QUOTA
+    else -> SettingsBadgeState.NONE
+}
+
 @Composable
 private fun BrandHeader(
-    isLowQuota: Boolean,
-    hasError: Boolean,
+    badgeState: SettingsBadgeState,
     compact: Boolean = false,
     onOpenSettings: () -> Unit,
 ) {
@@ -1017,10 +1207,10 @@ private fun BrandHeader(
                 )
             }
             LongHoldTooltip(
-                text = when {
-                    hasError -> appString(R.string.tooltip_settings_error)
-                    isLowQuota -> appString(R.string.tooltip_settings_low_quota)
-                    else -> appString(R.string.tooltip_settings_default)
+                text = when (badgeState) {
+                    SettingsBadgeState.QUOTA_EXHAUSTED -> appString(R.string.tooltip_settings_quota_exhausted)
+                    SettingsBadgeState.LOW_QUOTA -> appString(R.string.tooltip_settings_low_quota)
+                    SettingsBadgeState.NONE -> appString(R.string.tooltip_settings_default)
                 },
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -1037,7 +1227,7 @@ private fun BrandHeader(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = CloisIcons.Tune,
-                                contentDescription = if (isLowQuota) {
+                                contentDescription = if (badgeState != SettingsBadgeState.NONE) {
                                     appString(R.string.cd_settings_low_quota)
                                 } else {
                                     appString(R.string.cd_open_settings)
@@ -1047,14 +1237,20 @@ private fun BrandHeader(
                             )
                         }
                     }
-                    if (hasError || isLowQuota) {
+                    if (badgeState != SettingsBadgeState.NONE) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .offset(x = (-6).dp, y = 6.dp)
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(if (hasError) colors.error else colors.secondary),
+                                .background(
+                                    if (badgeState == SettingsBadgeState.QUOTA_EXHAUSTED) {
+                                        colors.error
+                                    } else {
+                                        colors.secondary
+                                    },
+                                ),
                         )
                     }
                 }
@@ -2818,6 +3014,91 @@ internal fun formatTimeUntilUtcMidnight(
     }
 }
 
+private data class ActiveWordScrollProbe(
+    val wordIndex: Int,
+    val sentenceRange: IntRange,
+    val layoutVersion: Int,
+    val visibleHeightPx: Int,
+    val topPaddingPx: Int,
+    val canFollow: Boolean,
+)
+
+internal fun computeCenteredScrollOffsetPx(
+    itemHeightPx: Int,
+    visibleStreamHeightPx: Int,
+    topContentPaddingPx: Int,
+    centerBias: Float = 0.44f,
+): Int {
+    if (visibleStreamHeightPx <= 0) return 0
+    val maxTopSoBottomFits = (visibleStreamHeightPx - itemHeightPx - topContentPaddingPx - 8)
+        .coerceAtLeast(0)
+    val centeredTop = (visibleStreamHeightPx * centerBias - itemHeightPx * 0.5f - topContentPaddingPx)
+        .toInt()
+        .coerceAtLeast(0)
+    val desiredTopInViewport = minOf(centeredTop, maxTopSoBottomFits)
+    return -desiredTopInViewport
+}
+
+internal fun computeKeepInViewScrollDeltaPx(
+    cardTopY: Int,
+    cardBottomY: Int,
+    sentenceTopY: Int,
+    sentenceBottomY: Int,
+    wordTopY: Int,
+    wordBottomY: Int,
+    viewportTopY: Int,
+    viewportBottomY: Int,
+    deadzonePx: Int = 0,
+): Int {
+    val viewportHeight = viewportBottomY - viewportTopY
+    if (viewportHeight <= 0) return 0
+    val safeDeadzone = deadzonePx.coerceAtLeast(0)
+    val sentenceHeight = (sentenceBottomY - sentenceTopY).coerceAtLeast(0)
+
+    if (sentenceHeight <= viewportHeight) {
+        if (sentenceTopY >= viewportTopY - safeDeadzone && sentenceBottomY <= viewportBottomY + safeDeadzone) {
+            return 0
+        }
+        val viewportCenter = (viewportTopY + viewportBottomY) / 2
+        val sentenceCenter = (sentenceTopY + sentenceBottomY) / 2
+        if (sentenceBottomY > viewportBottomY + safeDeadzone) {
+            val minDown = sentenceBottomY - viewportBottomY
+            val maxDown = (sentenceTopY - viewportTopY).coerceAtLeast(minDown)
+            val cardBottomDown = cardBottomY - viewportBottomY
+            val upperBound = maxOf(minDown, minOf(maxDown, cardBottomDown))
+            val centerDown = sentenceCenter - viewportCenter
+            return centerDown.coerceIn(minDown, upperBound)
+        }
+        val minUp = sentenceTopY - viewportTopY
+        val maxUp = (sentenceBottomY - viewportBottomY).coerceAtMost(minUp)
+        val cardTopUp = cardTopY - viewportTopY
+        val lowerBound = minOf(minUp, maxOf(maxUp, cardTopUp))
+        val centerUp = sentenceCenter - viewportCenter
+        return centerUp.coerceIn(lowerBound, minUp)
+    }
+
+    // Sentence itself is taller than the visible viewport: keep the highlighted word's line in view
+    // anchored in the upper third so upcoming lines stay visible below.
+    if (wordTopY >= viewportTopY - safeDeadzone && wordBottomY <= viewportBottomY + safeDeadzone) {
+        return 0
+    }
+    val anchorY = viewportTopY + (viewportHeight * 0.28f).roundToInt()
+    if (wordBottomY > viewportBottomY + safeDeadzone) {
+        val minDown = wordBottomY - viewportBottomY
+        val maxDown = (wordTopY - viewportTopY).coerceAtLeast(minDown)
+        val cardBottomDown = cardBottomY - viewportBottomY
+        val upperBound = maxOf(minDown, minOf(maxDown, cardBottomDown))
+        val targetDown = wordTopY - anchorY
+        return targetDown.coerceIn(minDown, upperBound)
+    }
+    val minUp = wordTopY - viewportTopY
+    val maxUp = (wordBottomY - viewportBottomY).coerceAtMost(minUp)
+    val cardTopUp = cardTopY - viewportTopY
+    val lowerBound = minOf(minUp, maxOf(maxUp, cardTopUp))
+    val targetUp = wordTopY - anchorY
+    return targetUp.coerceIn(lowerBound, minUp)
+}
+
 internal suspend fun LazyListState.animateScrollToCenteredItem(
     idx: Int,
     visibleStreamHeightPx: Int,
@@ -2841,18 +3122,27 @@ internal suspend fun LazyListState.animateScrollToCenteredItem(
             ?.let { items -> items.sumOf { it.size } / items.size }
         ?: (visibleStreamHeightPx * 0.30f).toInt()
 
-    val scrollOffset = if (visibleStreamHeightPx > 0) {
-        val maxTopSoBottomFits = (visibleStreamHeightPx - estimatedItemHeightPx - topContentPaddingPx - 8)
-            .coerceAtLeast(0)
-        val centeredTop = (visibleStreamHeightPx * centerBias - estimatedItemHeightPx * 0.5f - topContentPaddingPx)
-            .toInt()
-            .coerceAtLeast(0)
-        val desiredTopInViewport = minOf(centeredTop, maxTopSoBottomFits)
-        -desiredTopInViewport
-    } else {
-        0
-    }
+    val scrollOffset = computeCenteredScrollOffsetPx(
+        itemHeightPx = estimatedItemHeightPx,
+        visibleStreamHeightPx = visibleStreamHeightPx,
+        topContentPaddingPx = topContentPaddingPx,
+        centerBias = centerBias,
+    )
     animateScrollToItem(index = idx, scrollOffset = scrollOffset)
+
+    // If the item was estimated off-screen or resized on becoming active (e.g. a multi-speaker
+    // card expanding to active typography), refine once its measured height settles.
+    withFrameNanos { }
+    val measuredItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == idx } ?: return
+    val refinedScrollOffset = computeCenteredScrollOffsetPx(
+        itemHeightPx = measuredItem.size,
+        visibleStreamHeightPx = visibleStreamHeightPx,
+        topContentPaddingPx = topContentPaddingPx,
+        centerBias = centerBias,
+    )
+    if (abs(refinedScrollOffset - scrollOffset) > 12) {
+        animateScrollToItem(index = idx, scrollOffset = refinedScrollOffset)
+    }
 }
 
 internal fun formatDurationSec(
