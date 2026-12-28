@@ -456,7 +456,14 @@ test("cloudflare site-worker serves real app icons, tactile theme switch, valid 
       assert.ok(csp.includes(`'sha256-${digest}'`), `Missing CSP hash for script on ${route}: 'sha256-${digest}'`);
     }
 
-    assert.ok(html.includes('role="switch"'), `Expected tactile theme switch on ${route}`);
+    assert.ok(html.includes('id="theme-control"') && html.includes('role="radiogroup"'), `Expected 3-way theme radiogroup on ${route}`);
+    for (const mode of ["light", "system", "dark"]) {
+      assert.ok(html.includes(`data-theme-value="${mode}"`), `Expected ${mode} theme radio button on ${route}`);
+    }
+    const nav = html.match(/<nav[\s\S]*?<\/nav>/)?.[0] || "";
+    assert.ok(!nav.includes('theme-control'), `Theme control must live outside main nav on ${route}`);
+    const headerTop = html.match(/<div class="header-top">[\s\S]*?<\/div>\s*<nav/)?.[0] || "";
+    assert.ok(headerTop.includes('id="theme-control"'), `Expected theme control inside header-top beside brand on ${route}`);
     assert.ok(!html.includes('>GitHub</a>'), `Did not expect external GitHub pill in top nav on ${route}`);
     const footer = html.match(/<footer[\s\S]*?<\/footer>/)?.[0] || "";
     assert.ok(!footer.includes('/privacy'), `Did not expect duplicate Privacy Policy link in footer on ${route}`);
@@ -468,9 +475,15 @@ test("cloudflare site-worker serves real app icons, tactile theme switch, valid 
     assert.ok(html.includes('src="/favicon.png"') && html.includes('src="/favicon-dark.jpg"'));
     if (route === "/") {
       assert.ok(!html.includes('class="actions"'));
+      assert.ok(!html.includes('class="eyebrow"'));
+      assert.ok(html.includes("<h1>") && html.includes("Landscape Mode") && html.includes("English or Irish"));
     }
     if (route === "/privacy") {
       assert.ok(!html.includes('<span class="eyebrow">Privacy Policy</span>'));
+      assert.ok(!html.includes("Android Package"));
+      assert.ok(!html.includes("allowBackup"));
+      assert.ok(!html.includes("/api/hls/presence/ping"));
+      assert.ok(!html.includes("word_translations_cache.json"));
     }
   }
 

@@ -34,6 +34,11 @@ html[data-theme="light"] {
   --text-muted: #3F484A;
   --outline: #BFC8C9;
   --shadow: 0 2px 12px rgba(0, 67, 73, 0.05);
+  --theme-track: rgba(0, 67, 73, 0.045);
+  --theme-border: rgba(0, 67, 73, 0.12);
+  --theme-border-hover: rgba(0, 67, 73, 0.24);
+  --theme-active-bg: #FFFFFF;
+  --theme-active-shadow: 0 1px 2px rgba(0, 67, 73, 0.10), 0 0 0 0.5px rgba(0, 67, 73, 0.05);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -50,6 +55,11 @@ html[data-theme="light"] {
     --text-muted: #BFC8C9;
     --outline: #3F484A;
     --shadow: 0 2px 16px rgba(0, 0, 0, 0.32);
+    --theme-track: rgba(255, 255, 255, 0.04);
+    --theme-border: rgba(223, 227, 228, 0.12);
+    --theme-border-hover: rgba(143, 209, 217, 0.30);
+    --theme-active-bg: #262B2C;
+    --theme-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.34), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
   }
 }
 html[data-theme="dark"] {
@@ -67,6 +77,11 @@ html[data-theme="dark"] {
   --text-muted: #BFC8C9;
   --outline: #3F484A;
   --shadow: 0 2px 16px rgba(0, 0, 0, 0.32);
+  --theme-track: rgba(255, 255, 255, 0.04);
+  --theme-border: rgba(223, 227, 228, 0.12);
+  --theme-border-hover: rgba(143, 209, 217, 0.30);
+  --theme-active-bg: #262B2C;
+  --theme-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.34), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
 }
 html[data-theme="light"] { color-scheme: light; }
 * { box-sizing: border-box; }
@@ -84,22 +99,27 @@ body {
 .wrap {
   max-width: 780px;
   margin: 0 auto;
-  padding: 24px 20px 64px;
+  padding: 20px 20px 64px;
 }
 header.site-header {
   display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 18px;
+  margin-bottom: 26px;
+  border-bottom: 1px solid var(--outline);
+}
+.header-top {
+  display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding-bottom: 20px;
-  margin-bottom: 28px;
-  border-bottom: 1px solid var(--outline);
+  gap: 12px;
 }
 .brand {
   display: inline-flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
   text-decoration: none;
   color: inherit;
 }
@@ -155,67 +175,89 @@ nav.site-nav a[aria-current="page"] {
   border-color: var(--outline);
   background: var(--surface-card);
 }
-.theme-switch {
+.theme-control {
+  --seg-size: 26px;
+  --seg-pad: 2px;
   position: relative;
   display: inline-grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, var(--seg-size));
   align-items: center;
-  justify-items: center;
-  width: 64px;
-  height: 36px;
-  padding: 3px;
-  margin-left: 4px;
+  padding: var(--seg-pad);
   border-radius: 9999px;
-  background: var(--surface-low);
-  border: 1px solid var(--outline);
-  cursor: pointer;
+  background: var(--theme-track);
+  border: 1px solid var(--theme-border);
   flex: none;
-  transition: border-color 150ms ease, background-color 180ms ease;
+  transition: border-color 180ms ease, background-color 180ms ease;
 }
-.theme-switch:hover {
-  border-color: var(--primary);
+.theme-control:hover {
+  border-color: var(--theme-border-hover);
 }
-.theme-switch:focus-visible,
+.theme-control .theme-thumb {
+  position: absolute;
+  top: var(--seg-pad);
+  left: var(--seg-pad);
+  width: var(--seg-size);
+  height: var(--seg-size);
+  border-radius: 9999px;
+  background: var(--theme-active-bg);
+  box-shadow: var(--theme-active-shadow);
+  transform: translateX(var(--seg-size));
+  pointer-events: none;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, box-shadow 180ms ease;
+}
+.theme-control button {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: var(--seg-size);
+  height: var(--seg-size);
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.54;
+  cursor: pointer;
+  transition: color 180ms ease, opacity 180ms ease;
+}
+.theme-control button:hover {
+  opacity: 0.92;
+}
+.theme-control button:focus-visible,
 nav.site-nav a:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
-.theme-switch .theme-thumb {
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 28px;
-  height: 28px;
-  border-radius: 9999px;
-  background: var(--primary);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
-  transform: translateX(0);
-  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
+.theme-control button:focus-visible {
+  opacity: 1;
 }
-.theme-switch svg {
-  position: relative;
-  z-index: 1;
+.theme-control svg {
   display: block;
   pointer-events: none;
-  transition: color 180ms ease;
 }
-.theme-switch .icon-sun { color: var(--on-primary); }
-.theme-switch .icon-moon { color: var(--text-muted); }
+:root:not([data-theme]) .theme-control button[data-theme-value="system"],
+html[data-theme="light"] .theme-control button[data-theme-value="light"],
+html[data-theme="dark"] .theme-control button[data-theme-value="dark"] {
+  color: var(--primary);
+  opacity: 1;
+}
+html[data-theme="light"] .theme-control .theme-thumb {
+  transform: translateX(0);
+}
+html[data-theme="dark"] .theme-control .theme-thumb {
+  transform: translateX(calc(var(--seg-size) * 2));
+}
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .emblem-light { display: none; }
   :root:not([data-theme="light"]) .emblem-dark { display: block; }
-  :root:not([data-theme="light"]) .theme-switch .theme-thumb { transform: translateX(28px); }
-  :root:not([data-theme="light"]) .theme-switch .icon-sun { color: var(--text-muted); }
-  :root:not([data-theme="light"]) .theme-switch .icon-moon { color: var(--on-primary); }
 }
 html[data-theme="dark"] .emblem-light { display: none; }
 html[data-theme="dark"] .emblem-dark { display: block; }
-html[data-theme="dark"] .theme-switch .theme-thumb { transform: translateX(28px); }
-html[data-theme="dark"] .theme-switch .icon-sun { color: var(--text-muted); }
-html[data-theme="dark"] .theme-switch .icon-moon { color: var(--on-primary); }
 @media (prefers-reduced-motion: reduce) {
-  .theme-switch .theme-thumb,
-  .theme-switch svg,
+  .theme-control .theme-thumb,
+  .theme-control button,
   body { transition: none !important; }
 }
 h1, h2, h3 {
@@ -225,10 +267,11 @@ h1, h2, h3 {
   margin-top: 0;
 }
 h1 {
-  font-size: clamp(28px, 4.5vw, 38px);
-  line-height: 1.18;
+  font-size: clamp(24px, 3.6vw, 30px);
+  line-height: 1.24;
   font-weight: 600;
-  margin-bottom: 10px;
+  text-wrap: balance;
+  margin-bottom: 12px;
 }
 h2 {
   font-size: 22px;
@@ -240,14 +283,6 @@ p { margin: 0 0 14px; color: var(--text-muted); }
 strong { color: var(--text); font-weight: 600; }
 a { color: var(--primary); text-underline-offset: 3px; }
 a:hover { color: var(--secondary); }
-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.88em;
-  background: var(--surface-chip);
-  color: var(--text);
-  padding: 2px 6px;
-  border-radius: 6px;
-}
 .card {
   background: var(--surface-card);
   border: 1px solid var(--outline);
@@ -256,21 +291,8 @@ code {
   box-shadow: var(--shadow);
   margin-bottom: 20px;
 }
-.eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--secondary);
-  background: var(--surface-low);
-  border: 1px solid var(--outline);
-  border-radius: 9999px;
-  padding: 4px 12px;
-  margin-bottom: 14px;
-}
 .lead {
-  font-size: 17px;
+  font-size: 16.5px;
   line-height: 1.65;
   color: var(--text-muted);
   margin-bottom: 0;
@@ -335,6 +357,14 @@ footer.site-footer {
   color: var(--text-muted);
 }
 @media (max-width: 560px) {
+  .wrap { padding: 18px 16px 56px; }
+  .header-top { gap: 8px; }
+  .emblem { width: 38px; height: 38px; border-radius: 10px; }
+  .brand { gap: 10px; }
+  .brand-title { font-size: clamp(14.5px, 4.1vw, 20px); }
+  .brand-sub { font-size: 12.5px; }
+  .theme-control { --seg-size: 24px; }
+  .theme-control svg { width: 13px; height: 13px; }
   .card { padding: 20px; border-radius: 20px; }
 }
 `;
@@ -344,8 +374,8 @@ const THEME_INIT_SCRIPT =
 const THEME_INIT_CSP_HASH = "'sha256-kOJe0zcbf9xqm2uEXV/aI1Ip9HZL4+B/euZXtqmKLSE='";
 
 const CONTACT_SCRIPT =
-  '(function(){var e=[110,97,98,100,126,107,104,100,110,106,108,104,100,97,106,104,77,106,96,108,100,97,35,110,98,96].map(function(n){return String.fromCharCode(n^13)}).join("");document.querySelectorAll("a[data-contact]").forEach(function(a){a.href="mailto:"+e;if(a.dataset.contact==="text"){a.textContent=e;}});var b=document.getElementById("theme-toggle");if(!b)return;var r=document.documentElement,mq=window.matchMedia("(prefers-color-scheme: dark)");function dark(){return r.dataset.theme?r.dataset.theme==="dark":mq.matches;}function sync(){var d=dark();b.setAttribute("aria-checked",String(d));b.title=d?"Switch to light theme":"Switch to dark theme";var c=d?"#0F1415":"#F6FAFB";document.querySelectorAll("meta[name=theme-color]").forEach(function(m){m.content=c;});var s=document.querySelector("meta[name=color-scheme]");if(s)s.content=d?"dark":"light";}sync();b.addEventListener("click",function(){var n=dark()?"light":"dark";if((n==="dark")===mq.matches){delete r.dataset.theme;try{localStorage.removeItem("clois_theme");}catch(x){}}else{r.dataset.theme=n;try{localStorage.setItem("clois_theme",n);}catch(x){}}sync();});if(mq.addEventListener)mq.addEventListener("change",sync);})();';
-const CONTACT_SCRIPT_CSP_HASH = "'sha256-6IE/MCd7hGzglGTdQpZkku90xj9s7dwPr7idfqmiXRo='";
+  '(function(){var e=[110,97,98,100,126,107,104,100,110,106,108,104,100,97,106,104,77,106,96,108,100,97,35,110,98,96].map(function(n){return String.fromCharCode(n^13)}).join("");document.querySelectorAll("a[data-contact]").forEach(function(a){a.href="mailto:"+e;if(a.dataset.contact==="text"){a.textContent=e;}});var g=document.getElementById("theme-control");if(!g)return;var bs=[].slice.call(g.querySelectorAll("button[data-theme-value]")),r=document.documentElement,mq=window.matchMedia("(prefers-color-scheme: dark)");function mode(){var t=r.dataset.theme;return t==="light"||t==="dark"?t:"system";}function sync(){var m=mode(),d=m==="dark"||(m==="system"&&mq.matches);bs.forEach(function(b){var on=b.dataset.themeValue===m;b.setAttribute("aria-checked",String(on));b.tabIndex=on?0:-1;});var c=d?"#0F1415":"#F6FAFB";document.querySelectorAll("meta[name=theme-color]").forEach(function(el){el.content=c;});var s=document.querySelector("meta[name=color-scheme]");if(s)s.content=d?"dark":"light";}function set(m){if(m==="light"||m==="dark"){r.dataset.theme=m;try{localStorage.setItem("clois_theme",m);}catch(x){}}else{delete r.dataset.theme;try{localStorage.removeItem("clois_theme");}catch(x){}}sync();}sync();bs.forEach(function(b,i){b.addEventListener("click",function(){set(b.dataset.themeValue);});b.addEventListener("keydown",function(ev){var k=ev.key,n=k==="ArrowRight"||k==="ArrowDown"?(i+1)%bs.length:k==="ArrowLeft"||k==="ArrowUp"?(i+bs.length-1)%bs.length:k==="Home"?0:k==="End"?bs.length-1:-1;if(n<0)return;ev.preventDefault();set(bs[n].dataset.themeValue);bs[n].focus();});});if(mq.addEventListener)mq.addEventListener("change",sync);})();';
+const CONTACT_SCRIPT_CSP_HASH = "'sha256-T2B3soeFNqHMvSvl1X3Wbhgw5h1r605Ls5YrmtCW7Vw='";
 
 function renderPage({ title, description, canonicalPath, activeNav, body }) {
   return `<!DOCTYPE html>
@@ -363,26 +393,35 @@ function renderPage({ title, description, canonicalPath, activeNav, body }) {
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <script>${THEME_INIT_SCRIPT}</script>
   <style>${SHARED_CSS}</style>
-  <noscript><style>.theme-switch{display:none!important}</style></noscript>
+  <noscript><style>.theme-control{display:none!important}</style></noscript>
 </head>
 <body>
   <div class="wrap">
     <header class="site-header">
-      <a class="brand" href="/">
-        ${BRAND_EMBLEM_HTML}
-        <span>
-          <span class="brand-title">Clois Gaeilge, Feic Gaeilge</span>
-          <span class="brand-sub">Hear Irish, See Irish</span>
-        </span>
-      </a>
+      <div class="header-top">
+        <a class="brand" href="/">
+          ${BRAND_EMBLEM_HTML}
+          <span>
+            <span class="brand-title">Clois Gaeilge, Feic Gaeilge</span>
+            <span class="brand-sub">Hear Irish, See Irish</span>
+          </span>
+        </a>
+        <div id="theme-control" class="theme-control" role="radiogroup" aria-label="Theme">
+          <span class="theme-thumb" aria-hidden="true"></span>
+          <button type="button" role="radio" data-theme-value="light" aria-label="Light theme" aria-checked="false" tabindex="-1" title="Light theme">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          </button>
+          <button type="button" role="radio" data-theme-value="system" aria-label="System theme" aria-checked="true" tabindex="0" title="System theme">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="19" height="13" rx="2"/><path d="M8 20.5h8M12 16.5v4"/></svg>
+          </button>
+          <button type="button" role="radio" data-theme-value="dark" aria-label="Dark theme" aria-checked="false" tabindex="-1" title="Dark theme">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>
+          </button>
+        </div>
+      </div>
       <nav class="site-nav" aria-label="Main navigation">
         <a href="/"${activeNav === "home" ? ' aria-current="page"' : ""}>Overview</a>
         <a href="/privacy"${activeNav === "privacy" ? ' aria-current="page"' : ""}>Privacy Policy</a>
-        <button id="theme-toggle" class="theme-switch" type="button" role="switch" aria-label="Dark mode" aria-checked="false" title="Toggle theme">
-          <span class="theme-thumb" aria-hidden="true"></span>
-          <svg class="icon-sun" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-          <svg class="icon-moon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>
-        </button>
       </nav>
     </header>
     <main>${body}</main>
@@ -407,11 +446,10 @@ const HOME_HTML = renderPage({
   activeNav: "home",
   body: `
     <section class="card">
-      <span class="eyebrow">Android App &middot; Open Source (Apache 2.0)</span>
+      <h1>Live Irish &amp; English subtitles for RTÉ Raidió na Gaeltachta</h1>
       <p class="lead">
-        <strong>Clois Gaeilge, Feic Gaeilge</strong> helps Irish language learners follow live 24/7 radio from
-        <strong>RTÉ Raidió na Gaeltachta</strong> with synchronised real-time Irish (Gaeilge) and English subtitles,
-        multi-speaker dialogue turns, phrase notes, and an interactive Word Inspector.
+        An open-source Android app for Irish language learners, pairing 24/7 live radio with synchronised Gaeilge
+        and English subtitles, multi-speaker dialogue turns, phrase notes, and an interactive Word Inspector.
       </p>
     </section>
 
@@ -421,12 +459,12 @@ const HOME_HTML = renderPage({
         <p>Real-time Irish speech recognition and English translations timed closely to the live broadcast, with word-by-word highlighting.</p>
       </div>
       <div class="feature">
-        <h3>Active Learning Controls</h3>
-        <p>Switch English translations between Show, Blur (tap any line to peek), and Hide to build listening comprehension at your own pace.</p>
+        <h3>Active Learning &amp; Landscape Mode</h3>
+        <p>Switch English translations between Show, Blur (tap any line to peek), and Hide, or rotate to landscape for side-by-side Irish and English subtitles with a collapsible English panel.</p>
       </div>
       <div class="feature">
         <h3>Interactive Word Inspector</h3>
-        <p>Tap any Irish word to strip initial mutations (séimhiú, urú, t-, n-, d'), view its contextual meaning, and open Teanglann.ie or Foclóir.ie.</p>
+        <p>Tap any Irish word to see its base form (stripping séimhiú, urú, and prefixes), read its contextual meaning, and open Teanglann.ie or Foclóir.ie.</p>
       </div>
       <div class="feature">
         <h3>Multi-Speaker &amp; Phrase Notes</h3>
@@ -434,11 +472,11 @@ const HOME_HTML = renderPage({
       </div>
       <div class="feature">
         <h3>Live Rewind &amp; Background Audio</h3>
-        <p>Scrub back up to two minutes to replay a tricky sentence, or keep listening with lock-screen and Bluetooth playback controls.</p>
+        <p>Scrub back up to two minutes or double-tap a line to replay a tricky sentence, adjust playback speed, and keep listening with lock-screen and Bluetooth controls.</p>
       </div>
       <div class="feature">
-        <h3>Privacy-First</h3>
-        <p>No accounts, no tracking, no third-party ads, and zero microphone access. Live audio streams directly into volatile RAM and is never uploaded.</p>
+        <h3>Bilingual &amp; Privacy-First</h3>
+        <p>Use the app in English or Irish (Gaeilge) with light or dark themes. No accounts, no tracking, no third-party ads, and zero microphone access — live audio stays on your device.</p>
       </div>
     </section>
 
@@ -453,7 +491,7 @@ const HOME_HTML = renderPage({
         <li>Live radio audio belongs to RTÉ Raidió na Gaeltachta and streams directly from RTÉ to your device.</li>
         <li>Live Irish automatic speech recognition is powered by <a href="https://abair.ie" rel="noopener noreferrer">ABAIR</a>, Phonetics and Speech Laboratory, Trinity College Dublin.</li>
         <li>Dictionary links open <a href="https://www.teanglann.ie" rel="noopener noreferrer">Teanglann.ie</a> and <a href="https://www.focloir.ie" rel="noopener noreferrer">Foclóir.ie</a> (Foras na Gaeilge).</li>
-        <li>English translations, phrase notes, and contextual word meanings are generated using the Google Gemini API.</li>
+        <li>English translations, phrase notes, and contextual word meanings are generated using Google Gemini.</li>
       </ul>
     </section>
   `,
@@ -462,14 +500,13 @@ const HOME_HTML = renderPage({
 const PRIVACY_HTML = renderPage({
   title: "Privacy Policy — Clois Gaeilge, Feic Gaeilge",
   description:
-    "Privacy Policy for the Clois Gaeilge, Feic Gaeilge Android app (eu.cloisfeicgaeilge) and live subtitle service.",
+    "Privacy Policy for the Clois Gaeilge, Feic Gaeilge Android app and live subtitle service.",
   canonicalPath: "/privacy",
   activeNav: "privacy",
   body: `
     <article class="card">
       <div class="meta-row">
         <span><strong>Effective Date:</strong> December 2026</span>
-        <span><strong>Android Package:</strong> <code>eu.cloisfeicgaeilge</code></span>
       </div>
       <p>
         <strong>Clois Gaeilge, Feic Gaeilge</strong> ("the App") is an open-source Irish radio subtitle Android app
@@ -481,80 +518,72 @@ const PRIVACY_HTML = renderPage({
       <h2>1. Data Processed by the Android App</h2>
       <ul>
         <li>
-          <strong>Live Audio Streaming (Volatile RAM Only):</strong> The App streams live radio directly from RTÉ Raidió
-          na Gaeltachta (<code>rte.ie</code> / Triton Digital CDN) into volatile device RAM (~3 MB rolling buffer). Audio
-          is never written to device storage, is cleared when playback stops, and <strong>zero audio is ever uploaded
-          from your device</strong>. No microphone permission is requested (<code>RECORD_AUDIO</code> is never declared).
-          Your device IP address is visible to the broadcaster's CDN to deliver the audio stream.
+          <strong>Live Audio Streaming:</strong> The App streams live radio directly from RTÉ Raidió na Gaeltachta's
+          public broadcast stream into temporary memory while you listen. Audio is never saved to device storage, is
+          cleared when playback stops, and <strong>never leaves your device</strong>. The App does not request
+          microphone access. Your device's IP address is visible to the broadcaster's streaming service to deliver the
+          audio.
         </li>
         <li>
-          <strong>Subtitle Service Requests:</strong> Over HTTPS to our subtitle service
-          (<code>api.cloisfeicgaeilge.eu</code>), the App sends:
+          <strong>Subtitle Service Requests:</strong> Over HTTPS to our subtitle service, the App sends only what is
+          needed to deliver subtitles:
           <ul>
             <li>
-              An <strong>ephemeral random UUID (<code>clientId</code>)</strong> generated fresh on each app launch (never
-              persisted or linked to your device ID or account) for listener presence heartbeats
-              (<code>POST /api/hls/presence/ping</code>), so the server sleeps when no one is listening.
+              A <strong>temporary random session ID</strong> created fresh each time you launch the App (never saved or
+              linked to your device or identity) so the server knows when someone is actively listening and can sleep
+              when idle.
             </li>
             <li>
-              Read-only requests for the text-only live subtitle feed (<code>GET /data/live_hls_subtitles.json</code>)
-              and daily speech-recognition quota telemetry (<code>GET /api/abair/status</code>).
+              Read-only requests for live broadcast subtitles, daily transcription quota status, and cached subtitles
+              for repeated public radio ads (matching broadcast ad metadata only; no audio is sent).
             </li>
             <li>
-              Read-only broadcast ad metadata (<code>POST /api/ads/lookup</code>, containing only Triton ad ID/duration
-              hints) to match server-cached subtitles for repeated Irish pre-roll radio ads. No audio leaves the device.
-            </li>
-            <li>
-              <strong>Tapped Irish words and their surrounding broadcast sentence</strong>
-              (<code>POST /api/translate-word</code>) when you use the Word Inspector.
+              <strong>Tapped Irish words and their surrounding broadcast sentence</strong> when you use the Word
+              Inspector for a contextual explanation.
             </li>
           </ul>
         </li>
         <li>
           <strong>External Dictionary Links:</strong> Tapping <strong>Teanglann</strong>, <strong>Foclóir</strong>, or
-          <strong>Grammar</strong> opens the public website (<code>teanglann.ie</code> or <code>focloir.ie</code>,
-          operated by Foras na Gaeilge) in your device's web browser.
+          <strong>Grammar</strong> opens the public website
+          (<a href="https://www.teanglann.ie" rel="noopener noreferrer">Teanglann.ie</a> or
+          <a href="https://www.focloir.ie" rel="noopener noreferrer">Foclóir.ie</a>, operated by Foras na Gaeilge) in
+          your device's web browser.
         </li>
         <li>
-          <strong>Local Preferences:</strong> Display settings (theme, English display mode, word highlighting, waveform
-          animation) are stored locally in Android <code>SharedPreferences</code>. Cloud backup and Android
-          device-to-device data extraction are explicitly disabled (<code>allowBackup="false"</code>).
+          <strong>Local Preferences:</strong> Display settings (app language, theme, English subtitle mode, word
+          highlighting, waveform animation, and gesture hints) are stored locally on your device. If you have Android's
+          standard cloud backup or device-to-device transfer enabled in your system settings, only these display
+          preferences are included.
         </li>
       </ul>
 
       <h2>2. Data Processed by the Backend</h2>
       <ul>
         <li>
-          <strong>IP Addresses:</strong> Processed transiently in memory by our server (hosted on Fly.io behind
-          Cloudflare HTTPS) for per-IP rate limiting and active viewer capacity counting. IP addresses are not written
-          to persistent databases.
+          <strong>IP Addresses:</strong> Processed briefly in memory by our subtitle server solely to prevent abuse
+          (rate limiting) and manage active listener capacity. IP addresses are not stored in persistent databases.
         </li>
         <li>
-          <strong>Third-Party APIs:</strong> The backend sends public broadcast radio audio segments fetched directly
-          from RTÉ to <strong>ABAIR (Trinity College Dublin)</strong> for Irish automatic speech recognition, and sends
-          broadcast text, borderline audio segments, and tapped Word Inspector lookups to the
-          <strong>Google Gemini API</strong> for music detection, English translation, phrase notes, and word
-          definitions.
+          <strong>Third-Party Speech &amp; Translation Services:</strong> Our server fetches public RTÉ broadcast audio
+          directly and sends it to <strong>ABAIR (Trinity College Dublin)</strong> for Irish speech recognition, and
+          uses <strong>Google Gemini</strong> to detect music breaks, translate broadcast lines, generate phrase notes,
+          and answer Word Inspector lookups.
         </li>
         <li>
-          <strong>Non-Personal Server Caches:</strong> To minimise API usage and enforce daily safety ceilings, the
-          backend stores three bounded, non-personal JSON files on disk:
-          <ul>
-            <li><code>word_translations_cache.json</code> &mdash; cached Irish word definitions keyed by normalised word and broadcast sentence hash (no user IDs or IP addresses).</li>
-            <li><code>ad_subtitles_cache.json</code> &mdash; cached subtitles for repeated public RTÉ pre-roll ads transcribed server-side by the publisher (no user data).</li>
-            <li><code>gemini_usage.json</code> &mdash; aggregate daily call and token counters used to enforce hard daily budget caps (no per-user tracking).</li>
-          </ul>
+          <strong>Non-Personal Server Caches:</strong> To keep responses fast and stay within daily API limits, our
+          server stores small, non-personal caches of word definitions, repeated public radio ad subtitles, and
+          aggregate daily usage counts. None of these contain user IDs, IP addresses, or personal data.
         </li>
       </ul>
 
       <h2>3. Data Retention &amp; Deletion</h2>
       <ul>
-        <li>Ephemeral presence IDs expire automatically from server memory within 10 minutes of disconnect.</li>
-        <li>Server-side broadcast and word caches contain no personal data and are bounded in size.</li>
+        <li>Temporary session IDs expire automatically from server memory within 10 minutes of disconnecting.</li>
+        <li>Server-side caches and aggregate usage counts contain no personal data.</li>
         <li>
-          Local Android app preferences can be cleared at any time via
-          <strong>Android Settings &gt; Apps &gt; Clois Feic Gaeilge &gt; Storage &gt; Clear Data</strong>, or by
-          uninstalling the App.
+          Local app preferences can be cleared at any time in your device's app storage settings, or by uninstalling
+          the App.
         </li>
       </ul>
 

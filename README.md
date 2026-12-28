@@ -114,7 +114,7 @@ Licensed under the [Apache License 2.0](LICENSE) (see [NOTICE](NOTICE) for third
 - **Public vs. private hosting**:
   - **Public Android backend** (e.g., for a Google Play release): Run without `APP_SECRET`, keeping `ALLOW_PUBLIC_TRANSCRIBE=false`, loopback-only `/api/ads/submit`, per-IP rate limits, global concurrency caps, and hard daily Gemini ceilings active.
   - **Private/self-hosted backend**: Set `APP_SECRET` (and matching `CLOIS_APP_SECRET` in private builds) to require `X-App-Secret` on all endpoints except `/healthz`.
-- **Hardened Android releases**: Release builds enforce strict HTTPS with zero cleartext exceptions (`src/main/res/xml/network_security_config.xml`), allow local/LAN HTTP only in debug builds, fail fast when signed without an `https://` `CLOIS_SUBTITLES_URL`, block both cloud backup and Android 12+ device-to-device transfer (`allowBackup="false"`), enable R8 code + resource shrinking, automatically strip `CLOIS_APP_SECRET` from release `BuildConfig`, and keep audio strictly in volatile RAM.
+- **Hardened Android releases**: Release builds enforce strict HTTPS with zero cleartext exceptions (`src/main/res/xml/network_security_config.xml`), allow local/LAN HTTP only in debug builds, fail fast when signed without an `https://` `CLOIS_SUBTITLES_URL`, scope Android backup and device-to-device transfer strictly to local UI preferences (`backup_rules.xml` / `data_extraction_rules.xml`), enable R8 code + resource shrinking, automatically strip `CLOIS_APP_SECRET` from release `BuildConfig`, and keep audio strictly in volatile RAM.
 
 ## Project Structure
 
