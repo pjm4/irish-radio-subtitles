@@ -39,3 +39,24 @@ In `android/local.properties` (debug builds), set:
    node --env-file=.env publisher/hls-publisher.mjs
    ```
 3. Expose the R2 bucket on a custom domain (e.g. `https://subs.yourdomain.com/live/subtitles.json`) with Cloudflare CDN caching enabled.
+
+## Server-Side Pre-Roll Ad Caching
+
+The publisher submits complete unseen Irish pre-roll ads to `/api/ads/submit` only when it can authenticate: the Docker/Fly.io entrypoint generates a per-boot loopback `INTERNAL_PUBLISHER_TOKEN`, and local runs can set `ADMIN_KEY` in `.env` (sent as `X-Admin-Key`). Set `PUBLISHER_AD_CACHE=false` to disable submissions.
+
+## Raspberry Pi Pre-Roll Ad Seeder (Optional)
+
+`pi-ad-seeder.py` is a standalone, zero-dependency Python 3.9+ script for a Raspberry Pi on an Irish IP. It captures complete RTÉ pre-roll ads from segment `#0`, deduplicates them against `/api/ads/lookup` using the same 64-bit FNV-1a ADTS fingerprints as `ad-cache.mjs`, refreshes cached entries every 24 hours, and submits unseen ads to `/api/ads/submit` with `X-Admin-Key`.
+
+```bash
+# Verify lookup + admin submit auth against your backend
+python3 publisher/pi-ad-seeder.py --env-file=.env --check-auth
+
+# Probe without submitting (no ADMIN_KEY required)
+python3 publisher/pi-ad-seeder.py --env-file=.env --dry-run
+
+# Seed (1–5 parallel Triton sessions)
+python3 publisher/pi-ad-seeder.py --env-file=.env --sessions=2
+```
+
+Settings (read from the environment, `--env-file=...`, or `publisher/.env`): `ADMIN_KEY` (required unless `--dry-run`), `API_BASE_URL` (default `https://api.cloisfeicgaeilge.eu`), optional `APP_SECRET`, `RNAG_HLS_URL`, `AD_PROBE_SESSIONS`, and `AD_PROBE_USER_AGENT`. Run `--self-test` to check the fingerprint implementation offline.

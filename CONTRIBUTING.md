@@ -41,6 +41,7 @@ Thank you for helping improve live Irish-language radio subtitles!
    node --check publisher/yamnet/download-model.mjs
    node --check publisher/yamnet/shadow-bench.mjs
    node --check cloudflare-worker/presence-worker.js
+   node --check cloudflare-worker/site-worker.js
    node --check tests/security.test.mjs
    node --check tests/unit.test.mjs
    node --test tests/*.test.mjs
