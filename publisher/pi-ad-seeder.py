@@ -11,11 +11,14 @@ Zero pip/npm dependencies (Python 3.9+ stdlib only).
 
 from __future__ import annotations
 
+import atexit
 import base64
 import hashlib
+import http.client
 import json
 import os
 import re
+import ssl
 import sys
 import time
 import urllib.error
@@ -38,6 +41,7 @@ FNV64_PRIME = 0x100000001B3
 FNV64_MASK = 0xFFFFFFFFFFFFFFFF
 CONSENSUS_TOLERANCE_MS = 80
 MAX_COLLECTED_AD_BYTES = 1_300_000
+LRU_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000
 
 
 def load_env_file(path: str) -> None:
@@ -379,6 +383,42 @@ def parse_adts_frames(raw_buf: bytes) -> dict:
     }
 
 
+def _hash_adts_window(
+    payloads: list[bytes],
+    lengths: list[int],
+    idx: int,
+) -> str | None:
+    if idx < 0 or idx + 4 > len(lengths):
+        return None
+    l0 = lengths[idx]
+    l1 = lengths[idx + 1]
+    if l0 < 32 or l1 < 32 or lengths[idx + 2] < 32 or lengths[idx + 3] < 32:
+        return None
+    if l0 == l1 and payloads[idx] == payloads[idx + 1]:
+        return None
+    h = FNV64_OFFSET
+    prime = FNV64_PRIME
+    mask = FNV64_MASK
+    for k in range(4):
+        ln = lengths[idx + k]
+        h = ((h ^ (ln & 0xFF)) * prime) & mask
+        h = ((h ^ ((ln >> 8) & 0xFF)) * prime) & mask
+        for b in payloads[idx + k]:
+            h = ((h ^ b) * prime) & mask
+    return f"{h:016x}"
+
+
+def _find_consensus_delta(deltas: list[int]) -> tuple[int, int]:
+    best_count = 0
+    best_median = deltas[0]
+    for anchor in deltas:
+        cluster = sorted(d for d in deltas if abs(d - anchor) <= CONSENSUS_TOLERANCE_MS)
+        if len(cluster) > best_count:
+            best_count = len(cluster)
+            best_median = cluster[len(cluster) // 2]
+    return best_count, best_median
+
+
 def index_adts_hashes(buf: bytes, frames: list[tuple[int, int]], sample_rate: int = 44100) -> dict[str, int]:
     """Build FNV-1a 64-bit 4-frame ADTS hash index (exact parity with ad-cache.mjs)."""
     out: dict[str, int] = {}
@@ -386,29 +426,12 @@ def index_adts_hashes(buf: bytes, frames: list[tuple[int, int]], sample_rate: in
     if num_frames < 4:
         return out
 
-    mv = memoryview(buf)
-    payloads = [mv[s:e] for (s, e) in frames]
+    payloads = [buf[s:e] for (s, e) in frames]
     lengths = [e - s for (s, e) in frames]
 
     for i in range(num_frames - 3):
-        if (
-            lengths[i] < 32
-            or lengths[i + 1] < 32
-            or lengths[i + 2] < 32
-            or lengths[i + 3] < 32
-        ):
-            continue
-        if lengths[i] == lengths[i + 1] and payloads[i] == payloads[i + 1]:
-            continue
-        h = FNV64_OFFSET
-        for k in range(4):
-            ln = lengths[i + k]
-            h = ((h ^ (ln & 0xFF)) * FNV64_PRIME) & FNV64_MASK
-            h = ((h ^ ((ln >> 8) & 0xFF)) * FNV64_PRIME) & FNV64_MASK
-            for b in payloads[i + k]:
-                h = ((h ^ b) * FNV64_PRIME) & FNV64_MASK
-        hx = f"{h:016x}"
-        if hx not in out:
+        hx = _hash_adts_window(payloads, lengths, i)
+        if hx is not None and hx not in out:
             out[hx] = round((i * 1024 * 1000) / sample_rate)
     return out
 
@@ -432,26 +455,256 @@ def find_fingerprint_match(entries: list[dict], hash_index: dict[str, int], min_
                 deltas.append(local_off - int(cached_off))
         if len(deltas) < min_hits:
             continue
-        best_count = 0
-        best_median = deltas[0]
-        for anchor in deltas:
-            cluster = sorted(d for d in deltas if abs(d - anchor) <= CONSENSUS_TOLERANCE_MS)
-            if len(cluster) > best_count:
-                best_count = len(cluster)
-                best_median = cluster[len(cluster) // 2]
+        best_count, best_median = _find_consensus_delta(deltas)
         if best_count >= min_hits and (best is None or best_count > best["hits"]):
             best = {"entry": entry, "hits": best_count, "delta_ms": best_median}
     return best
 
 
+def match_candidates(
+    entries: list[dict],
+    buf: bytes,
+    frames: list[tuple[int, int]],
+    sample_rate: int = 44100,
+    min_hits: int = 2,
+    fast_frame_radius: int = 4,
+) -> dict | None:
+    """Match ADTS frames against candidates, probing near stored offsets before full scan."""
+    if not entries or len(frames) < 4:
+        return None
+
+    num_frames = len(frames)
+    payloads = [buf[s:e] for (s, e) in frames]
+    lengths = [e - s for (s, e) in frames]
+    window_cache: dict[int, str | None] = {}
+
+    def get_hash(idx: int) -> str | None:
+        if idx < 0 or idx + 4 > num_frames:
+            return None
+        if idx not in window_cache:
+            window_cache[idx] = _hash_adts_window(payloads, lengths, idx)
+        return window_cache[idx]
+
+    probe_offsets = [0]
+    for d in range(1, fast_frame_radius + 1):
+        probe_offsets.append(d)
+        probe_offsets.append(-d)
+
+    best = None
+    for entry in entries:
+        fps = entry.get("fingerprints") if isinstance(entry, dict) else None
+        if not isinstance(fps, list) or not fps:
+            continue
+        deltas = []
+        valid_fps = 0
+        for pair in fps:
+            if not isinstance(pair, list) or len(pair) < 2:
+                continue
+            cached_off = pair[0]
+            h_hex = str(pair[1] or "")
+            if not h_hex or not isinstance(cached_off, (int, float)):
+                continue
+            valid_fps += 1
+            center = round((float(cached_off) * sample_rate) / (1024 * 1000))
+            for d in probe_offsets:
+                idx = center + d
+                if get_hash(idx) == h_hex:
+                    local_off = round((idx * 1024 * 1000) / sample_rate)
+                    deltas.append(local_off - int(cached_off))
+                    break
+        if len(deltas) < min_hits:
+            continue
+        best_count, best_median = _find_consensus_delta(deltas)
+        if best_count >= min_hits and (best is None or best_count > best["hits"]):
+            best = {"entry": entry, "hits": best_count, "delta_ms": best_median}
+            if best_count >= max(min_hits, min(4, valid_fps)):
+                return best
+
+    if best is not None:
+        return best
+
+    hash_index: dict[str, int] = {}
+    for i in range(num_frames - 3):
+        hx = window_cache[i] if i in window_cache else _hash_adts_window(payloads, lengths, i)
+        if hx is not None and hx not in hash_index:
+            hash_index[hx] = round((i * 1024 * 1000) / sample_rate)
+    return find_fingerprint_match(entries, hash_index, min_hits=min_hits)
+
+
+def should_refresh_cache_entry(entry: dict, ad_id: str, now_ms: int | None = None) -> bool:
+    if not isinstance(entry, dict) or not entry.get("cacheKey"):
+        return False
+    known_ids = entry.get("adIds") or []
+    if ad_id and ad_id not in known_ids:
+        return True
+    last_hit_ms = entry.get("lastHitAtMs")
+    if not isinstance(last_hit_ms, (int, float)) or last_hit_ms <= 0:
+        return True
+    current_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    return (current_ms - int(last_hit_ms)) >= LRU_REFRESH_INTERVAL_MS
+
+
+_SSL_CONTEXT: ssl.SSLContext | None = None
+_PROXY_OPENER: urllib.request.OpenerDirector | None = None
+_STALE_CONN_ERRORS = (
+    http.client.RemoteDisconnected,
+    http.client.BadStatusLine,
+    http.client.CannotSendRequest,
+    http.client.ResponseNotReady,
+    ConnectionResetError,
+    BrokenPipeError,
+    ConnectionAbortedError,
+    ssl.SSLEOFError,
+)
+
+
+def _get_ssl_context() -> ssl.SSLContext:
+    global _SSL_CONTEXT
+    if _SSL_CONTEXT is None:
+        _SSL_CONTEXT = ssl.create_default_context()
+    return _SSL_CONTEXT
+
+
+def _get_proxy_opener() -> urllib.request.OpenerDirector:
+    global _PROXY_OPENER
+    if _PROXY_OPENER is None:
+        _PROXY_OPENER = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=_get_ssl_context())
+        )
+    return _PROXY_OPENER
+
+
+class _KeepAliveHttpPool:
+    """Zero-dependency HTTP/HTTPS connection pool sharing one SSLContext."""
+
+    def __init__(self) -> None:
+        self._conns: dict[tuple[str, str, int], http.client.HTTPConnection] = {}
+
+    def _get_conn(
+        self, scheme: str, host: str, port: int, timeout: float
+    ) -> tuple[http.client.HTTPConnection, bool]:
+        key = (scheme, host, port)
+        conn = self._conns.get(key)
+        if conn is not None:
+            conn.timeout = timeout
+            if conn.sock is not None:
+                try:
+                    conn.sock.settimeout(timeout)
+                except OSError:
+                    self._drop_conn(key)
+                    conn = None
+        if conn is not None:
+            return conn, True
+        if scheme == "https":
+            conn = http.client.HTTPSConnection(
+                host, port, timeout=timeout, context=_get_ssl_context()
+            )
+        else:
+            conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        self._conns[key] = conn
+        return conn, False
+
+    def _drop_conn(self, key: tuple[str, str, int]) -> None:
+        conn = self._conns.pop(key, None)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def close_all(self) -> None:
+        for key in list(self._conns.keys()):
+            self._drop_conn(key)
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str],
+        body: bytes | None = None,
+        timeout: float = 20.0,
+        max_redirects: int = 10,
+        follow_cross_origin_redirects: bool = True,
+    ) -> tuple[int, str, bytes]:
+        if urllib.request.getproxies():
+            req = urllib.request.Request(url, data=body, headers=headers, method=method)
+            try:
+                with _get_proxy_opener().open(req, timeout=timeout) as resp:
+                    return resp.status, resp.geturl(), resp.read()
+            except urllib.error.HTTPError as exc:
+                raw = exc.read() if exc.fp else b""
+                return exc.code, exc.geturl(), raw
+
+        current_url = url
+        req_headers = {"Connection": "keep-alive", "Accept-Encoding": "identity", **headers}
+
+        for _ in range(max_redirects + 1):
+            parsed = urllib.parse.urlsplit(current_url)
+            scheme = parsed.scheme.lower()
+            host = parsed.hostname
+            if scheme not in ("http", "https") or not host:
+                raise ValueError(f"Unsupported URL: {current_url}")
+            port = parsed.port or (443 if scheme == "https" else 80)
+            target = parsed.path or "/"
+            if parsed.query:
+                target = f"{target}?{parsed.query}"
+            key = (scheme, host, port)
+
+            status = 0
+            data = b""
+            location = None
+            for attempt in range(2):
+                conn, reused = self._get_conn(scheme, host, port, timeout)
+                try:
+                    conn.request(method, target, body=body, headers=req_headers)
+                    resp = conn.getresponse()
+                    data = resp.read()
+                    status = resp.status
+                    location = resp.getheader("Location")
+                    conn_hdr = (resp.getheader("Connection") or "").lower()
+                    if resp.will_close or "close" in conn_hdr:
+                        self._drop_conn(key)
+                    break
+                except _STALE_CONN_ERRORS:
+                    self._drop_conn(key)
+                    if reused and attempt == 0:
+                        continue
+                    raise
+                except Exception:
+                    self._drop_conn(key)
+                    raise
+
+            if status in (301, 302, 303, 307, 308) and location:
+                next_url = urllib.parse.urljoin(current_url, location.strip())
+                next_parsed = urllib.parse.urlsplit(next_url)
+                next_scheme = next_parsed.scheme.lower()
+                next_host = next_parsed.hostname
+                next_port = next_parsed.port or (443 if next_scheme == "https" else 80)
+                same_origin = (next_scheme, next_host, next_port) == (scheme, host, port)
+                if method == "GET" and (same_origin or follow_cross_origin_redirects):
+                    current_url = next_url
+                    continue
+                if method == "POST" and status in (307, 308) and same_origin:
+                    current_url = next_url
+                    continue
+            return status, current_url, data
+
+        raise RuntimeError(f"Too many redirects for {url}")
+
+
+_HTTP_POOL = _KeepAliveHttpPool()
+atexit.register(_HTTP_POOL.close_all)
+
+
 def http_get(url: str, user_agent: str, timeout: float = 12.0) -> tuple[int, str, bytes]:
-    req = urllib.request.Request(
+    return _HTTP_POOL.request(
+        "GET",
         url,
         headers={"User-Agent": user_agent, "Accept-Encoding": "identity"},
-        method="GET",
+        timeout=timeout,
+        follow_cross_origin_redirects=True,
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.status, resp.geturl(), resp.read()
 
 
 def http_post_json(
@@ -465,29 +718,29 @@ def http_post_json(
     all_headers = {
         "Content-Type": "application/json",
         "User-Agent": "CloisFeicGaeilgeSeeder/1.0",
+        "Accept-Encoding": "identity",
         **headers,
     }
     last_err = None
     for attempt in range(retries + 1):
-        req = urllib.request.Request(url, data=body, headers=all_headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read().decode("utf-8", errors="replace")
-                try:
-                    data = json.loads(raw) if raw else None
-                except json.JSONDecodeError:
-                    data = None
-                return resp.status, data, raw
-        except urllib.error.HTTPError as exc:
-            raw = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+            status, _, raw_bytes = _HTTP_POOL.request(
+                "POST",
+                url,
+                headers=all_headers,
+                body=body,
+                timeout=timeout,
+                follow_cross_origin_redirects=False,
+            )
+            raw = raw_bytes.decode("utf-8", errors="replace")
             try:
                 data = json.loads(raw) if raw else None
             except json.JSONDecodeError:
                 data = None
-            if exc.code in (502, 503, 504) and attempt < retries:
+            if status in (502, 503, 504) and attempt < retries:
                 time.sleep(3.0)
                 continue
-            return exc.code, data, raw
+            return status, data, raw
         except Exception as exc:  # noqa: BLE001
             last_err = exc
             if attempt < retries:
@@ -534,7 +787,7 @@ def run_probe_session(
     rnag_hls_url: str,
     user_agent: str,
     poll_interval_sec: float = 3.0,
-    max_polls: int = 24,
+    max_polls: int = 32,
     max_segments: int = 10,
     session_timeout_sec: float = 120.0,
 ) -> dict:
@@ -636,7 +889,7 @@ def run_probe_session(
             if ad_complete and stale_for >= max(13.0, poll_interval_sec * 2) and stale_polls >= 2:
                 stop_reason = "ad_complete_stale_playlist"
                 break
-            if stale_for >= max(16.0, poll_interval_sec * 3) and stale_polls >= 3:
+            if stale_for >= max(26.0, poll_interval_sec * 4) and stale_polls >= 3:
                 stop_reason = "stale_playlist"
                 break
             time.sleep(poll_interval_sec)
@@ -685,6 +938,7 @@ def run_probe_session(
             done = True
             break
 
+        last_new_seg_at = time.monotonic()
         if not done and polls < max_polls and (time.monotonic() - t0) < session_timeout_sec:
             time.sleep(poll_interval_sec)
 
@@ -722,7 +976,47 @@ def run_self_test() -> int:
     hashes = index_adts_hashes(parsed["buf"], parsed["frames"], parsed["sample_rate"])
     assert "e4bfddf168c3674d" in hashes, f"Missing expected hash 0: {hashes}"
     assert "4b30ea264f5965ed" in hashes, f"Missing expected hash 1: {hashes}"
-    print("[PiAdSeeder] Self-test OK (64-bit FNV-1a ADTS hash parity verified)")
+
+    # Verify fast-path match (exact, slight offset, and fallback beyond fast radius)
+    fp_exact = [[0, "e4bfddf168c3674d"], [23, "4b30ea264f5965ed"]]
+    hit_exact = match_candidates(
+        [{"cacheKey": "k1", "fingerprints": fp_exact}],
+        parsed["buf"],
+        parsed["frames"],
+        parsed["sample_rate"],
+    )
+    assert hit_exact and hit_exact["hits"] == 2 and hit_exact["delta_ms"] == 0, hit_exact
+
+    fp_shifted_far = [[5000, "e4bfddf168c3674d"], [5023, "4b30ea264f5965ed"]]
+    hit_fallback = match_candidates(
+        [{"cacheKey": "k2", "fingerprints": fp_shifted_far}],
+        parsed["buf"],
+        parsed["frames"],
+        parsed["sample_rate"],
+        fast_frame_radius=2,
+    )
+    assert hit_fallback and hit_fallback["hits"] == 2 and hit_fallback["delta_ms"] == -5000, hit_fallback
+
+    # Verify 24h LRU refresh and alias refresh logic
+    now_ms = 2_000_000_000_000
+    assert not should_refresh_cache_entry(
+        {"cacheKey": "k1", "adIds": ["a1"], "lastHitAtMs": now_ms - 3600_000},
+        "a1",
+        now_ms=now_ms,
+    )
+    assert should_refresh_cache_entry(
+        {"cacheKey": "k1", "adIds": ["a1"], "lastHitAtMs": now_ms - LRU_REFRESH_INTERVAL_MS},
+        "a1",
+        now_ms=now_ms,
+    )
+    assert should_refresh_cache_entry(
+        {"cacheKey": "k1", "adIds": ["a1"], "lastHitAtMs": now_ms - 1000},
+        "a2",
+        now_ms=now_ms,
+    )
+    assert not should_refresh_cache_entry({"adIds": ["a1"], "lastHitAtMs": 0}, "a1", now_ms=now_ms)
+
+    print("[PiAdSeeder] Self-test OK (FNV-1a parity, fast-path match, LRU refresh verified)")
     return 0
 
 
@@ -852,17 +1146,20 @@ def main() -> int:
                 candidates = lk_data.get("candidates") or []
                 if candidates:
                     parsed = ad["parsed"]
-                    hash_index = index_adts_hashes(
-                        parsed["buf"], parsed["frames"], parsed["sample_rate"]
+                    hit = match_candidates(
+                        candidates,
+                        parsed["buf"],
+                        parsed["frames"],
+                        parsed["sample_rate"],
+                        min_hits=2,
                     )
-                    hit = find_fingerprint_match(candidates, hash_index, min_hits=2)
                     if hit:
                         ads_hits += 1
                         entry = hit["entry"]
-                        known_ids = entry.get("adIds") or []
-                        if ad["ad_id"] and ad["ad_id"] not in known_ids:
+                        lru_refreshed = False
+                        if should_refresh_cache_entry(entry, ad["ad_id"]):
                             try:
-                                http_post_json(
+                                touch_st, _, _ = http_post_json(
                                     f"{api_base}/api/ads/lookup",
                                     {
                                         "adId": ad["ad_id"],
@@ -873,11 +1170,13 @@ def main() -> int:
                                     timeout=15.0,
                                     retries=1,
                                 )
+                                lru_refreshed = touch_st == 200
                             except Exception:  # noqa: BLE001
                                 pass
+                        touch_note = ", lru=refreshed" if lru_refreshed else ""
                         print(
                             f"[PiAdSeeder] Cache hit ({ad['ad_id'] or 'anon'}, "
-                            f"status={entry.get('status')}, hits={hit['hits']}, 0 tokens)",
+                            f"status={entry.get('status')}, hits={hit['hits']}, 0 tokens{touch_note})",
                             flush=True,
                         )
                         continue
