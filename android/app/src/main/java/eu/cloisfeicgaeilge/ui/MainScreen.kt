@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -22,6 +23,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -643,6 +645,23 @@ internal fun MainScreenContent(
     }
 
     val hasError = state.feedError != null || state.player.errorMessage != null
+    val liveStatusBannerKind = resolveLiveStatusBannerKind(
+        showEmptyCenter = showEmptyCenter,
+        hasError = hasError,
+        isQuotaExhausted = isQuotaExhausted,
+        isWakingServer = state.isWakingServer,
+        didWakeColdServer = state.didWakeColdServer,
+        isAwaitingLiveSubtitles = state.isAwaitingLiveSubtitles,
+        isLiveStreamActive = state.player.isLiveStreamActive,
+        hasEnteredBroadcast = state.hasEnteredBroadcast,
+        isAdPlaying = state.player.isAdPlaying,
+        activeCardKey = state.activeCardKey,
+        feedStatus = state.feedStatus,
+    )
+    var lastLiveStatusBannerKind by remember { mutableStateOf<LiveStatusBannerKind?>(null) }
+    if (liveStatusBannerKind != null) {
+        lastLiveStatusBannerKind = liveStatusBannerKind
+    }
     val isInPreview = LocalInspectionMode.current
     val hasDisplayedSubtitles = !showEmptyCenter &&
         !showingPreRollAdSubtitles &&
@@ -678,7 +697,7 @@ internal fun MainScreenContent(
         gestureHintsEnabled = gestureHintsEnabled,
         landscapeHintDismissed = state.landscapeHintDismissed,
         hasError = hasError,
-        isWakingServer = state.isWakingServer,
+        isWakingServer = liveStatusBannerKind != null,
         isQuotaExhausted = isQuotaExhausted,
     )
 
@@ -820,15 +839,34 @@ internal fun MainScreenContent(
                                 onRetry = onRetryFeed,
                             )
                         }
-                    } else if (!showEmptyCenter && state.isWakingServer && !isQuotaExhausted) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                        ) {
-                            WakingStatusStrip(
-                                text = appString(R.string.status_waking_server),
+                    }
+
+                    AnimatedVisibility(
+                        visible = liveStatusBannerKind != null,
+                        enter = expandVertically(
+                            animationSpec = tween(
+                                durationMillis = 260,
+                                easing = CubicBezierEasing(0.2f, 0f, 0f, 1f),
+                            ),
+                            expandFrom = Alignment.Top,
+                        ) + fadeIn(animationSpec = tween(durationMillis = 200)),
+                        exit = shrinkVertically(
+                            animationSpec = tween(
+                                durationMillis = 180,
+                                easing = CubicBezierEasing(0.3f, 0f, 1f, 1f),
+                            ),
+                            shrinkTowards = Alignment.Top,
+                        ) + fadeOut(animationSpec = tween(durationMillis = 130)),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        val activeKind = liveStatusBannerKind ?: lastLiveStatusBannerKind
+                        if (activeKind != null) {
+                            LiveStatusStrip(
+                                kind = activeKind,
+                                feedStatus = state.feedStatus,
+                                compact = true,
                             )
                         }
                     }
@@ -896,11 +934,36 @@ internal fun MainScreenContent(
                             },
                             onRetry = onRetryFeed,
                         )
-                    } else if (!showEmptyCenter && state.isWakingServer && !isQuotaExhausted) {
-                        Spacer(Modifier.height(10.dp))
-                        WakingStatusStrip(
-                            text = appString(R.string.status_waking_server),
-                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = liveStatusBannerKind != null,
+                        enter = expandVertically(
+                            animationSpec = tween(
+                                durationMillis = 260,
+                                easing = CubicBezierEasing(0.2f, 0f, 0f, 1f),
+                            ),
+                            expandFrom = Alignment.Top,
+                        ) + fadeIn(animationSpec = tween(durationMillis = 200)),
+                        exit = shrinkVertically(
+                            animationSpec = tween(
+                                durationMillis = 180,
+                                easing = CubicBezierEasing(0.3f, 0f, 1f, 1f),
+                            ),
+                            shrinkTowards = Alignment.Top,
+                        ) + fadeOut(animationSpec = tween(durationMillis = 130)),
+                    ) {
+                        val activeKind = liveStatusBannerKind ?: lastLiveStatusBannerKind
+                        if (activeKind != null) {
+                            Column {
+                                Spacer(Modifier.height(10.dp))
+                                LiveStatusStrip(
+                                    kind = activeKind,
+                                    feedStatus = state.feedStatus,
+                                    compact = false,
+                                )
+                            }
+                        }
                     }
 
                     AnimatedVisibility(
@@ -1571,36 +1634,152 @@ private fun FeedErrorBanner(
     }
 }
 
+internal enum class LiveStatusBannerKind {
+    WAKING_SERVER,
+    SERVER_AWAKE_SKIPPING_AD,
+    SKIPPING_AD,
+    SERVER_AWAKE_PREPARING,
+    RESUMING_SUBTITLES,
+    FEED_DELAYED,
+}
+
+internal fun resolveLiveStatusBannerKind(
+    showEmptyCenter: Boolean,
+    hasError: Boolean,
+    isQuotaExhausted: Boolean,
+    isWakingServer: Boolean,
+    didWakeColdServer: Boolean,
+    isAwaitingLiveSubtitles: Boolean,
+    isLiveStreamActive: Boolean,
+    hasEnteredBroadcast: Boolean,
+    isAdPlaying: Boolean,
+    activeCardKey: String?,
+    feedStatus: String,
+): LiveStatusBannerKind? {
+    if (showEmptyCenter || hasError || isQuotaExhausted) return null
+    if (isWakingServer) return LiveStatusBannerKind.WAKING_SERVER
+    val awaitingBroadcastCard = isAwaitingLiveSubtitles &&
+        isLiveStreamActive &&
+        hasEnteredBroadcast &&
+        !isAdPlaying &&
+        activeCardKey == null
+    if (!awaitingBroadcastCard) return null
+    val isFeedDelayed = feedStatus.contains("spend cap", ignoreCase = true) ||
+        feedStatus.contains("rate limit", ignoreCase = true)
+    if (isFeedDelayed) return LiveStatusBannerKind.FEED_DELAYED
+    val isSkippingPreRollAd = feedStatus.contains("pre-roll ad", ignoreCase = true)
+    return when {
+        isSkippingPreRollAd && didWakeColdServer -> LiveStatusBannerKind.SERVER_AWAKE_SKIPPING_AD
+        isSkippingPreRollAd -> LiveStatusBannerKind.SKIPPING_AD
+        didWakeColdServer -> LiveStatusBannerKind.SERVER_AWAKE_PREPARING
+        else -> LiveStatusBannerKind.RESUMING_SUBTITLES
+    }
+}
+
 @Composable
-private fun WakingStatusStrip(text: String) {
+private fun LiveStatusStrip(
+    kind: LiveStatusBannerKind,
+    feedStatus: String,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
     val colors = CloisTheme.colors
+    val res = appResources()
+    val (title, subtitle) = when (kind) {
+        LiveStatusBannerKind.WAKING_SERVER ->
+            appString(R.string.status_waking_server) to appString(R.string.status_waking_server_sub)
+        LiveStatusBannerKind.SERVER_AWAKE_SKIPPING_AD ->
+            appString(R.string.status_awake_skipping_ad) to appString(R.string.status_skipping_ad_sub)
+        LiveStatusBannerKind.SKIPPING_AD ->
+            appString(R.string.listening_pill_skipping_ad) to appString(R.string.status_skipping_ad_sub)
+        LiveStatusBannerKind.SERVER_AWAKE_PREPARING ->
+            appString(R.string.listening_pill_awake_preparing) to appString(R.string.status_awake_preparing_sub)
+        LiveStatusBannerKind.RESUMING_SUBTITLES ->
+            appString(R.string.status_resuming_subtitles) to appString(R.string.status_resuming_subtitles_sub)
+        LiveStatusBannerKind.FEED_DELAYED ->
+            localizeErrorMessage(feedStatus, res) to null
+    }
+
     Surface(
-        color = colors.surfaceContainerLow,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, colors.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
+        color = if (compact) colors.dockBg else colors.surfaceContainerLow,
+        shape = if (compact) RoundedCornerShape(999.dp) else RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            1.dp,
+            colors.primary.copy(alpha = if (colors.isDark) 0.28f else 0.18f),
+        ),
+        shadowElevation = if (compact) {
+            if (colors.isDark) 4.dp else 6.dp
+        } else {
+            0.dp
+        },
+        modifier = if (compact) {
+            modifier.widthIn(max = 520.dp)
+        } else {
+            modifier.fillMaxWidth()
+        },
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .then(if (compact) Modifier else Modifier.fillMaxWidth())
+                .padding(
+                    horizontal = 14.dp,
+                    vertical = if (compact) 8.dp else 10.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             CircularProgressIndicator(
-                modifier = Modifier.size(14.dp),
-                strokeWidth = 1.8.dp,
+                modifier = Modifier.size(if (compact) 14.dp else 16.dp),
+                strokeWidth = if (compact) 1.8.dp else 2.dp,
                 color = colors.primary,
             )
-            Text(
-                text = text,
-                fontFamily = CloisFonts.RedHatDisplay,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            AnimatedContent(
+                targetState = title to subtitle,
+                transitionSpec = {
+                    fadeIn(animationSpec = tween(durationMillis = 150)) togetherWith
+                        fadeOut(animationSpec = tween(durationMillis = 110))
+                },
+                label = "liveStatusCopy",
+                modifier = if (compact) Modifier else Modifier.weight(1f),
+            ) { (currentTitle, currentSubtitle) ->
+                if (compact || currentSubtitle.isNullOrBlank()) {
+                    Text(
+                        text = currentTitle,
+                        fontFamily = CloisFonts.RedHatDisplay,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 16.5.sp,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        Text(
+                            text = currentTitle,
+                            fontFamily = CloisFonts.RedHatDisplay,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 17.sp,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = currentSubtitle,
+                            fontFamily = CloisFonts.RedHatDisplay,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Normal,
+                            lineHeight = 15.5.sp,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -2668,7 +2847,7 @@ private fun ListeningStateCard(
                 )
             }
         }
-        state.player.isBuffering -> {
+        state.player.isBuffering || state.player.playWhenReady -> {
             if (state.abairQuota?.isExhausted == true) {
                 Triple(
                     appString(R.string.listening_headline_connecting),

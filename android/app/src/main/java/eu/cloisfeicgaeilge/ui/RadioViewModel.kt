@@ -75,6 +75,7 @@ data class RadioUiState(
     val feedError: String? = null,
     val isWakingServer: Boolean = false,
     val didWakeColdServer: Boolean = false,
+    val isAwaitingLiveSubtitles: Boolean = false,
     val attribution: String = "Irish ASR powered by ABAIR · Trinity College Dublin",
     val abairQuota: AbairQuota? = null,
     val abairQuotaLoading: Boolean = false,
@@ -102,6 +103,15 @@ data class RadioUiState(
     val animateWaveforms: Boolean = true,
 )
 
+internal fun hasReachedPostResumeCard(
+    activeCard: DisplayCard?,
+    awaitingCardsBeforeEndUtcMs: Long,
+): Boolean {
+    if (activeCard == null || activeCard.isMissedGap) return false
+    if (awaitingCardsBeforeEndUtcMs == Long.MIN_VALUE) return true
+    return awaitingCardsBeforeEndUtcMs <= 0L || activeCard.endUtcMs > awaitingCardsBeforeEndUtcMs
+}
+
 class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     private val cloisApp = application as? CloisApplication
@@ -115,6 +125,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     private var isAppInForeground = false
     private var pausedSubtitlesInBackground = false
     private var feedActive = false
+    private var sessionFeedPolledOnce = false
+    private var resumeAwaitingCardsBeforeEndUtcMs = Long.MIN_VALUE
     private var hasSentActivePresencePing = false
     private var cachedQuotaUtcDay: String = ""
     private var lastStopWasExplicit = false
@@ -311,6 +323,34 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val activeIdx = findActiveSegmentIndex(trimmedSegments, effectiveUtc)
                 val activeKey = findActiveCardKey(nextCards, effectiveUtc)
+                val activeCard = activeKey?.let { key -> nextCards.firstOrNull { it.key == key } }
+                if (bufferReset) {
+                    resumeAwaitingCardsBeforeEndUtcMs = Long.MIN_VALUE
+                } else if (resumeAwaitingCardsBeforeEndUtcMs != Long.MIN_VALUE && nextCards.isEmpty()) {
+                    resumeAwaitingCardsBeforeEndUtcMs = 0L
+                }
+                val reachedPostResumeCard = hasReachedPostResumeCard(
+                    activeCard = activeCard,
+                    awaitingCardsBeforeEndUtcMs = resumeAwaitingCardsBeforeEndUtcMs,
+                )
+                if (reachedPostResumeCard) {
+                    resumeAwaitingCardsBeforeEndUtcMs = Long.MIN_VALUE
+                }
+                val nextAwaitingLive = when {
+                    bufferReset || !feedActive || !effectiveSnap.isLiveStreamActive -> false
+                    reachedPostResumeCard -> false
+                    cur.isAwaitingLiveSubtitles -> true
+                    sessionFeedPolledOnce &&
+                        resumeAwaitingCardsBeforeEndUtcMs != Long.MIN_VALUE &&
+                        activeKey == null &&
+                        !effectiveSnap.isAdPlaying -> true
+                    else -> false
+                }
+                val nextDidWakeColdServer = if (bufferReset) {
+                    false
+                } else {
+                    cur.didWakeColdServer && (nextCards.isEmpty() || nextAwaitingLive || cur.isWakingServer)
+                }
                 val nextHasEnteredBroadcast = !bufferReset && (
                     cur.hasEnteredBroadcast ||
                         (!effectiveSnap.isAdPlaying && effectiveSnap.playbackUtcMs > 0L)
@@ -323,6 +363,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                         effectiveSnap.hasBufferedAudio,
                     hasEnteredBroadcast = nextHasEnteredBroadcast,
                     player = effectiveSnap,
+                    didWakeColdServer = nextDidWakeColdServer,
+                    isAwaitingLiveSubtitles = nextAwaitingLive,
                     segments = trimmedSegments,
                     cards = nextCards,
                     syncedUtcMs = effectiveUtc,
@@ -554,6 +596,13 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 pausedSubtitlesInBackground = false
                 val shouldClearPrevious = clearCardsOnNextPlay
                 clearCardsOnNextPlay = false
+                val latestExistingEndUtcMs = if (shouldClearPrevious) {
+                    0L
+                } else {
+                    _uiState.value.cards.lastOrNull { !it.isMissedGap }?.endUtcMs ?: 0L
+                }
+                resumeAwaitingCardsBeforeEndUtcMs = latestExistingEndUtcMs
+                sessionFeedPolledOnce = false
                 startFeedPolling()
                 startPresencePings()
                 _uiState.update { cur ->
@@ -564,9 +613,16 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                             cur.feedStatus.startsWith("Subtitles paused") -> "Syncing live subtitles..."
                         else -> cur.feedStatus
                     }
+                    val nextDidWake = if (shouldClearPrevious || resumingFromBackground) {
+                        false
+                    } else {
+                        cur.didWakeColdServer
+                    }
                     if (shouldClearPrevious) {
                         cur.copy(
                             feedStatus = nextStatus,
+                            didWakeColdServer = false,
+                            isAwaitingLiveSubtitles = false,
                             hasEnteredBroadcast = false,
                             segments = emptyList(),
                             cards = emptyList(),
@@ -574,7 +630,10 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                             activeCardKey = null,
                         )
                     } else {
-                        cur.copy(feedStatus = nextStatus)
+                        cur.copy(
+                            feedStatus = nextStatus,
+                            didWakeColdServer = nextDidWake,
+                        )
                     }
                 }
             } else if (
@@ -701,6 +760,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         lastAppliedCalibrationOffsetMs = null
         pausedSubtitlesInBackground = false
         feedActive = false
+        sessionFeedPolledOnce = false
+        resumeAwaitingCardsBeforeEndUtcMs = Long.MIN_VALUE
         lastRawFeedSegments = emptyList()
         resetPreRollAdState()
         repository.resetCache()
@@ -712,6 +773,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 hasEnteredBroadcast = false,
                 isWakingServer = false,
                 didWakeColdServer = false,
+                isAwaitingLiveSubtitles = false,
                 segments = emptyList(),
                 cards = emptyList(),
                 activeSegmentIndex = -1,
@@ -754,11 +816,14 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         val statusText = statusOverride
             ?: if (paused) "Paused" else "Stopped"
         coldStartGraceUntilElapsedMs = 0L
+        sessionFeedPolledOnce = false
+        resumeAwaitingCardsBeforeEndUtcMs = Long.MIN_VALUE
         _uiState.update {
             it.copy(
                 feedStatus = statusText,
                 isWakingServer = false,
-                didWakeColdServer = if (paused) it.didWakeColdServer else false,
+                isAwaitingLiveSubtitles = false,
+                didWakeColdServer = if (paused && it.cards.isEmpty()) it.didWakeColdServer else false,
             )
         }
     }
@@ -813,6 +878,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(feedError = null, feedStatus = "Reconnecting subtitle feed...") }
         if (state.isSessionActive) {
             feedActive = true
+            sessionFeedPolledOnce = false
+            resumeAwaitingCardsBeforeEndUtcMs = state.cards.lastOrNull { !it.isMissedGap }?.endUtcMs ?: 0L
             startFeedPolling()
             startPresencePings()
         }
@@ -1578,6 +1645,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         }
         pollJob = viewModelScope.launch {
             var sessionContactedServer = false
+            sessionFeedPolledOnce = false
             var consecutiveFailures = 0
             coldStartGraceUntilElapsedMs = SystemClock.elapsedRealtime() + COLD_START_GRACE_MS
             while (isActive && feedActive && isSubtitleSessionAllowed() && !isAbairQuotaKnownExhaustedToday()) {
@@ -1586,6 +1654,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isWakingServer = false,
+                            isAwaitingLiveSubtitles = false,
                             feedStatus = "Subtitle server not configured",
                             feedError = "No HTTPS subtitle server configured for this build.",
                         )
@@ -1598,6 +1667,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isWakingServer = false,
+                            isAwaitingLiveSubtitles = false,
                             feedError = "No internet connection",
                         )
                     }
@@ -1605,6 +1675,22 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                     continue
                 }
                 val secret = _uiState.value.appSecret
+                val resumeHintJob = if (!sessionContactedServer && !_uiState.value.isAwaitingLiveSubtitles) {
+                    launch {
+                        delay(RESUME_FEEDBACK_DELAY_MS)
+                        if (!sessionContactedServer && feedActive && isSubtitleSessionAllowed()) {
+                            _uiState.update { cur ->
+                                if (cur.feedError != null || cur.activeCardKey != null) {
+                                    cur
+                                } else {
+                                    cur.copy(isAwaitingLiveSubtitles = true)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    null
+                }
                 val wakeHintJob = if (!sessionContactedServer) {
                     launch {
                         delay(COLD_WAKE_HINT_DELAY_MS)
@@ -1616,6 +1702,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                                     cur.copy(
                                         isWakingServer = true,
                                         didWakeColdServer = true,
+                                        isAwaitingLiveSubtitles = true,
                                         feedStatus = "Waking subtitle server...",
                                     )
                                 }
@@ -1626,6 +1713,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                     null
                 }
                 val result = repository.fetchFeed(url, appSecret = secret)
+                resumeHintJob?.cancel()
                 wakeHintJob?.cancel()
                 if (!feedActive || !isSubtitleSessionAllowed()) break
                 result.onSuccess { feed ->
@@ -1633,6 +1721,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                     val wasFirstSessionContact = !sessionContactedServer
                     val wasColdWaking = _uiState.value.isWakingServer
                     sessionContactedServer = true
+                    sessionFeedPolledOnce = true
                     coldStartGraceUntilElapsedMs = 0L
                     val wasWaking = wasColdWaking
                     val freshFeedQuota = resolveFreshFeedQuota(feed.abairQuota, feed.updatedAtMs)
@@ -1757,6 +1846,32 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                             else -> "Synced (${mergedSegments.size} segments)"
                         }
                         val nextActiveKey = findActiveCardKey(mergedCards, effectiveUtc)
+                        val activeCard = nextActiveKey?.let { key -> mergedCards.firstOrNull { it.key == key } }
+                        if (resumeAwaitingCardsBeforeEndUtcMs != Long.MIN_VALUE && mergedCards.isEmpty()) {
+                            resumeAwaitingCardsBeforeEndUtcMs = 0L
+                        }
+                        val reachedPostResumeCard = hasReachedPostResumeCard(
+                            activeCard = activeCard,
+                            awaitingCardsBeforeEndUtcMs = resumeAwaitingCardsBeforeEndUtcMs,
+                        )
+                        if (reachedPostResumeCard) {
+                            resumeAwaitingCardsBeforeEndUtcMs = Long.MIN_VALUE
+                        }
+                        val stillAwaitingLive = when {
+                            reachedPostResumeCard -> false
+                            wasFirstSessionContact &&
+                                nextActiveKey == null &&
+                                curPlayer.isLiveStreamActive &&
+                                !curPlayer.isAdPlaying -> true
+                            cur.isAwaitingLiveSubtitles && curPlayer.isLiveStreamActive -> true
+                            resumeAwaitingCardsBeforeEndUtcMs != Long.MIN_VALUE &&
+                                nextActiveKey == null &&
+                                curPlayer.isLiveStreamActive &&
+                                !curPlayer.isAdPlaying -> true
+                            else -> false
+                        }
+                        val nextDidWakeColdServer = cur.didWakeColdServer &&
+                            (mergedCards.isEmpty() || stillAwaitingLive)
                         cur.copy(
                             hasEnteredBroadcast = cur.hasEnteredBroadcast ||
                                 (!curPlayer.isAdPlaying && curPlayer.playbackUtcMs > 0L),
@@ -1767,7 +1882,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                             feedStatus = displayStatus,
                             feedError = null,
                             isWakingServer = false,
-                            didWakeColdServer = cur.didWakeColdServer && mergedCards.isEmpty(),
+                            didWakeColdServer = nextDidWakeColdServer,
+                            isAwaitingLiveSubtitles = stillAwaitingLive,
                             abairQuota = freshFeedQuota ?: cur.abairQuota,
                             serverBuild = feed.serverBuild ?: repository.lastServerBuild ?: cur.serverBuild,
                             publisherBuild = feed.publisherBuild ?: repository.lastPublisherBuild ?: cur.publisherBuild,
@@ -1786,6 +1902,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.update {
                             it.copy(
                                 isWakingServer = false,
+                                isAwaitingLiveSubtitles = false,
                                 feedError = err.message ?: "Unauthorized (check App Secret)",
                             )
                         }
@@ -1797,6 +1914,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                                 cur.copy(
                                     isWakingServer = true,
                                     didWakeColdServer = true,
+                                    isAwaitingLiveSubtitles = true,
                                     feedStatus = "Waking subtitle server...",
                                     feedError = null,
                                 )
@@ -1805,6 +1923,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                             _uiState.update {
                                 it.copy(
                                     isWakingServer = false,
+                                    isAwaitingLiveSubtitles = false,
                                     feedError = err.message ?: "Unable to fetch subtitles",
                                 )
                             }
@@ -2275,7 +2394,8 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         private const val MISSED_GAP_THRESHOLD_MS = 5_000L
         private const val AUDIO_GAP_OVERLAP_MS = 3_000L
         private const val GAP_MATCH_TOLERANCE_MS = 3_000L
-        private const val COLD_WAKE_HINT_DELAY_MS = 2_000L
+        private const val RESUME_FEEDBACK_DELAY_MS = 600L
+        private const val COLD_WAKE_HINT_DELAY_MS = 1_500L
         private const val COLD_WAKE_POLL_RETRY_MS = 3_000L
         private const val COLD_START_GRACE_MS = 25_000L
         private const val PAUSED_FGS_TIMEOUT_MS = 3L * 60L * 1000L

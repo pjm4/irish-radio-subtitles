@@ -42,11 +42,17 @@
     <string name="asr_tooltip_title">Aithint Cainte Uathoibríoch</string>
     <string name="asr_tooltip_body">— tras-scríobh beo ó chaint Ghaeilge go téacs.</string>
 
-    <!-- Error Banner & Waking Strip -->
+    <!-- Error Banner & Live Status Strip -->
     <string name="error_audio_interrupted">Cuireadh isteach ar an sruth fuaime</string>
     <string name="error_feed_unavailable">Níl fotha na bhfotheideal ar fáil</string>
     <string name="error_feed_retry_hint">Leanann an raidió beo ar aghaidh; tapáil Atriail chun na fotheidil a athcheangal.</string>
     <string name="status_waking_server">Ag dúiseacht freastalaí na bhfotheideal…</string>
+    <string name="status_waking_server_sub">Leanann an fhuaim bheo ar aghaidh le linn dó tosú (~10s).</string>
+    <string name="status_awake_skipping_ad">Freastalaí dúisithe · Ag léim thar fhógra tosaigh…</string>
+    <string name="status_skipping_ad_sub">Atosóidh na fotheidil a luaithe a fhillfidh an craoladh.</string>
+    <string name="status_awake_preparing_sub">Beidh na chéad fhotheidil bheo eile le feiceáil go luath.</string>
+    <string name="status_resuming_subtitles">Ag atosú na bhfotheideal beo…</string>
+    <string name="status_resuming_subtitles_sub">Ag sioncronú leis an bhfuaim bheo — beidh na fotheidil le feiceáil go luath.</string>
 
     <!-- Listening State Card -->
     <string name="listening_headline_error">Earráid sa sruth</string>

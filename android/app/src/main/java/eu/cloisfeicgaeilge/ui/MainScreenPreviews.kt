@@ -303,6 +303,37 @@ fun PreviewBehindLiveErrorLight() {
     )
 }
 
+@Preview(name = "Resuming After Foreground — Aran Linen", widthDp = 390, heightDp = 844, showBackground = true)
+@Composable
+fun PreviewResumingAfterForegroundLight() {
+    PreviewHost(
+        themeMode = AppThemeMode.LIGHT,
+        state = sampleLiveState(withInspector = false).copy(
+            activeCardKey = null,
+            isWakingServer = false,
+            didWakeColdServer = true,
+            isAwaitingLiveSubtitles = true,
+            feedStatus = "Listening for live Irish...",
+        ),
+    )
+}
+
+@Preview(name = "Landscape Resuming — Gaeltacht Night", widthDp = 844, heightDp = 390, showBackground = true)
+@Composable
+fun PreviewLandscapeResumingDark() {
+    PreviewHost(
+        themeMode = AppThemeMode.DARK,
+        state = sampleLiveState(withInspector = false).copy(
+            activeCardKey = null,
+            isWakingServer = true,
+            didWakeColdServer = true,
+            isAwaitingLiveSubtitles = true,
+            feedStatus = "Waking subtitle server...",
+        ),
+        initialLandscapeTranslationOpen = true,
+    )
+}
+
 @Preview(name = "Settings Sheet — Aran Linen", widthDp = 390, heightDp = 880, showBackground = true)
 @Composable
 fun PreviewSettingsLight() {

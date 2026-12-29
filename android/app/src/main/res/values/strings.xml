@@ -42,11 +42,17 @@
     <string name="asr_tooltip_title">Automatic Speech Recognition</string>
     <string name="asr_tooltip_body">— live Irish speech-to-text transcription.</string>
 
-    <!-- Error Banner & Waking Strip -->
+    <!-- Error Banner & Live Status Strip -->
     <string name="error_audio_interrupted">Audio stream interrupted</string>
     <string name="error_feed_unavailable">Subtitle feed unavailable</string>
     <string name="error_feed_retry_hint">Live radio continues; tap Retry to reconnect subtitles.</string>
     <string name="status_waking_server">Waking subtitle server…</string>
+    <string name="status_waking_server_sub">Live audio continues while subtitles start (~10s).</string>
+    <string name="status_awake_skipping_ad">Server awake · Skipping pre-roll ad…</string>
+    <string name="status_skipping_ad_sub">Subtitles will resume once the broadcast returns.</string>
+    <string name="status_awake_preparing_sub">Next live subtitles will appear shortly.</string>
+    <string name="status_resuming_subtitles">Resuming live subtitles…</string>
+    <string name="status_resuming_subtitles_sub">Syncing with live audio — subtitles will appear shortly.</string>
 
     <!-- Listening State Card -->
     <string name="listening_headline_error">Earráid sa sruth</string>
