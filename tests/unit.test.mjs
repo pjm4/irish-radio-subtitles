@@ -27,6 +27,17 @@ import {
 import { alignSegmentWords, estimateIrishWordWeight } from "../publisher/word-align.mjs";
 import { computeLogRmsEnvelope, computeVocalBandEnvelope, scoreYamnetFrames } from "../publisher/yamnet/yamnet-gate.mjs";
 import siteWorker from "../cloudflare-worker/site-worker.js";
+import {
+  buildTrackReleasePayload,
+  createPlayApiClient,
+  createServiceAccountJwt,
+  fetchAccessToken,
+  parseCliArgs,
+  parsePropertiesFile,
+  parseReleaseNoteEntries,
+  resolveConfig,
+  validateListingFields,
+} from "../android/scripts/play-release.mjs";
 
 function makeSyntheticAdtsFrames(count, { sampleRateIdx = 4, payloadLen = 40 } = {}) {
   // sampleRateIdx: 3 = 48000 Hz, 4 = 44100 Hz, 5 = 32000 Hz
@@ -555,4 +566,127 @@ test("cloudflare site-worker serves real app icons, tactile theme switch, valid 
   const oldSvg = await siteWorker.fetch(new Request("https://cloisfeicgaeilge.eu/favicon.svg"));
   assert.equal(oldSvg.status, 301);
   assert.equal(oldSvg.headers.get("Location"), "https://cloisfeicgaeilge.eu/favicon.png");
+});
+
+test("play-release parses Java properties, resolves config precedence, and validates release payloads", () => {
+  const props = parsePropertiesFile([
+    "# comment",
+    "sdk.dir=C\\:\\\\Users\\\\phili\\\\AppData\\\\Local\\\\Android\\\\Sdk",
+    "CLOIS_PLAY_SERVICE_ACCOUNT_KEY=C\\:\\\\keys\\\\play-release.json",
+    "CLOIS_PLAY_PACKAGE=eu.cloisfeicgaeilge",
+  ].join("\n"));
+  assert.equal(props["sdk.dir"], "C:\\Users\\phili\\AppData\\Local\\Android\\Sdk");
+  assert.equal(props.CLOIS_PLAY_SERVICE_ACCOUNT_KEY, "C:\\keys\\play-release.json");
+
+  const fromProps = resolveConfig({}, {}, props);
+  assert.equal(fromProps.keyPath, "C:\\keys\\play-release.json");
+  assert.equal(fromProps.packageName, "eu.cloisfeicgaeilge");
+
+  const fromCli = resolveConfig(
+    { key: "/cli/key.json", package: "eu.example.app" },
+    { CLOIS_PLAY_SERVICE_ACCOUNT_KEY: "/env/key.json" },
+    props
+  );
+  assert.equal(fromCli.keyPath, "/cli/key.json");
+  assert.equal(fromCli.packageName, "eu.example.app");
+
+  const notes = parseReleaseNoteEntries(["en-GB=Improved sync", "ga=Sioncronú feabhsaithe"]);
+  assert.deepEqual(notes, [
+    { language: "en-GB", text: "Improved sync" },
+    { language: "ga", text: "Sioncronú feabhsaithe" },
+  ]);
+  assert.throws(() => parseReleaseNoteEntries([`en-GB=${"a".repeat(501)}`]), /500-character limit/);
+
+  const staged = buildTrackReleasePayload({
+    versionCodes: [7],
+    rollout: "0.25",
+    releaseName: "7 (0.1.6)",
+    releaseNotes: notes,
+  });
+  assert.deepEqual(staged, {
+    versionCodes: ["7"],
+    status: "inProgress",
+    userFraction: 0.25,
+    name: "7 (0.1.6)",
+    releaseNotes: notes,
+  });
+  assert.throws(() => buildTrackReleasePayload({ versionCodes: [7], status: "inProgress" }), /requires --rollout/);
+  assert.throws(() => buildTrackReleasePayload({ versionCodes: [7], status: "draft", rollout: "0.5" }), /only be used with status "inProgress"/);
+
+  assert.throws(() => validateListingFields({ title: "x".repeat(31) }), /exceeds 30 chars/);
+  assert.throws(() => validateListingFields({ shortDescription: "x".repeat(81) }), /exceeds 80 chars/);
+  assert.throws(() => validateListingFields({ fullDescription: "x".repeat(4001) }), /exceeds 4000 chars/);
+
+  const parsed = parseCliArgs([
+    "upload",
+    "--track",
+    "alpha",
+    "--note",
+    "en-GB=Bug fixes",
+    "--note=ga=Ceartúcháin",
+    "--no-review",
+    "--validate-only",
+  ]);
+  assert.equal(parsed.command, "upload");
+  assert.equal(parsed.opts.track, "alpha");
+  assert.deepEqual(parsed.opts.note, ["en-GB=Bug fixes", "ga=Ceartúcháin"]);
+  assert.equal(parsed.opts.noReview, true);
+  assert.equal(parsed.opts.validateOnly, true);
+});
+
+test("play-release signs verifiable RS256 JWTs and calls Play Developer API v3 endpoints cleanly", async () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+  const serviceAccount = {
+    clientEmail: "play-release@clois-feic-gaeilge.iam.gserviceaccount.com",
+    privateKey,
+    tokenUri: "https://oauth2.googleapis.com/token",
+  };
+  const jwt = createServiceAccountJwt(serviceAccount, 1_800_000_000);
+  const [h, p, s] = jwt.split(".");
+  assert.ok(h && p && s);
+  const claims = JSON.parse(Buffer.from(p, "base64url").toString("utf8"));
+  assert.equal(claims.iss, serviceAccount.clientEmail);
+  assert.equal(claims.scope, "https://www.googleapis.com/auth/androidpublisher");
+  assert.equal(claims.aud, serviceAccount.tokenUri);
+  assert.equal(claims.exp, 1_800_003_600);
+
+  const verifier = crypto.createVerify("RSA-SHA256");
+  verifier.update(`${h}.${p}`);
+  verifier.end();
+  assert.equal(verifier.verify(publicKey, s, "base64url"), true);
+
+  const calls = [];
+  const mockFetch = async (url, init) => {
+    calls.push({ url: String(url), method: init?.method || "GET", headers: init?.headers || {}, body: init?.body });
+    if (String(url) === serviceAccount.tokenUri) {
+      return new Response(JSON.stringify({ access_token: "tok_test_123" }), { status: 200 });
+    }
+    if (String(url).endsWith("/edits")) {
+      return new Response(JSON.stringify({ id: "edit-42" }), { status: 200 });
+    }
+    if (String(url).includes("/upload/") && String(url).includes("/bundles?uploadType=media")) {
+      return new Response(JSON.stringify({ versionCode: 7, sha256: "abc" }), { status: 200 });
+    }
+    if (String(url).endsWith("/edits/edit-42:commit?changesNotSentForReview=true")) {
+      return new Response(JSON.stringify({ id: "edit-42" }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  };
+
+  const token = await fetchAccessToken(serviceAccount, mockFetch);
+  assert.equal(token, "tok_test_123");
+
+  const client = createPlayApiClient({ packageName: "eu.cloisfeicgaeilge", accessToken: token, fetchImpl: mockFetch });
+  const edit = await client.insertEdit();
+  assert.equal(edit.id, "edit-42");
+  const uploaded = await client.uploadBundle(edit.id, Buffer.from("PK\x03\x04dummy"));
+  assert.equal(uploaded.versionCode, 7);
+  await client.commitEdit(edit.id, { changesNotSentForReview: true });
+  assert.equal(calls.length, 4);
+  assert.equal(calls[2].headers.Authorization, "Bearer tok_test_123");
+  assert.equal(calls[2].headers["Content-Type"], "application/octet-stream");
 });

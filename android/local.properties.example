@@ -40,3 +40,7 @@ CLOIS_SUBTITLES_URL=http://10.0.2.2:3456/data/live_hls_subtitles.json
 # CLOIS_RELEASE_STORE_PASSWORD=
 # CLOIS_RELEASE_KEY_ALIAS=
 # CLOIS_RELEASE_KEY_PASSWORD=
+
+# Optional: Google Play Developer API service account JSON key for scripts/play-release.mjs
+# (keep the JSON key outside the repo alongside your upload keystore; never commit it).
+# CLOIS_PLAY_SERVICE_ACCOUNT_KEY=C:/path/to/play-release-key.json

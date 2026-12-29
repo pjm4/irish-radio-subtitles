@@ -40,6 +40,7 @@ Thank you for helping improve live Irish-language radio subtitles!
    node --check publisher/yamnet/yamnet-gate.mjs
    node --check publisher/yamnet/download-model.mjs
    node --check publisher/yamnet/shadow-bench.mjs
+   node --check android/scripts/play-release.mjs
    node --check cloudflare-worker/presence-worker.js
    node --check cloudflare-worker/site-worker.js
    node --check tests/security.test.mjs

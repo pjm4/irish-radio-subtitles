@@ -6,6 +6,8 @@
 *.keystore
 *.p12
 *.pem
+*service-account*.json
+play-release*.json
 
 # Audio captures, transcripts & compiled mobile packages
 *.mp3

@@ -52,6 +52,12 @@ Release versioning and Play upload-key signing use the same lookup: `CLOIS_VERSI
    cd android
    ./gradlew :app:bundleRelease -PCLOIS_SUBTITLES_URL=https://<your-app-name>.fly.dev/data/live_hls_subtitles.json
    ```
+   To inspect Play Console tracks or upload/promote signed `.aab` bundles via the Google Play Developer API v3 (zero dependencies; set `CLOIS_PLAY_SERVICE_ACCOUNT_KEY` in env or `android/local.properties`, keeping the JSON key outside the repo):
+   ```bash
+   node scripts/play-release.mjs status
+   node scripts/play-release.mjs upload --track alpha --notes "Bug fixes and improvements."
+   node scripts/play-release.mjs promote --from internal --to alpha
+   ```
    Run unit tests and lint (as CI does) with:
    ```bash
    ./gradlew :app:testDebugUnitTest :app:lintDebug
