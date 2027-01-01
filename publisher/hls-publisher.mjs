@@ -6,6 +6,7 @@ import { findFingerprintMatchInEntries, indexAdtsHashes, parseAdtsFrames } from 
 import { writeFileAtomicAsync, writeFileAtomicSync } from "../lib/atomic-fs.mjs";
 import { computeBuildInfo } from "../lib/build-info.mjs";
 import { alignSegmentWords } from "./word-align.mjs";
+import { createPauseSegmentSlicer } from "./segment-slicer.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -111,6 +112,14 @@ const YAMNET_MODE =
     : /^(1|true|yes)$/i.test(process.env.YAMNET_SHADOW || "")
       ? "shadow"
       : "off";
+const PAUSE_SLICING_ENABLED =
+  process.env.PAUSE_SLICING !== "false" &&
+  YAMNET_MODE === "hybrid" &&
+  HLS_PAIR_SEGMENTS === 1 &&
+  !DRY_RUN;
+const TRANSLATION_CONTEXT_MAX_GAP_MS = 2500;
+const PREV_STITCH_MAX_END_AGE_MS = 34000;
+const MAX_OLDER_CONTEXT_CHARS = 200;
 const YAMNET_SHADOW_LOG_PATH =
   process.env.YAMNET_SHADOW_LOG_PATH ||
   path.join(ROOT_DIR, "public", "data", "yamnet_shadow.jsonl");
@@ -1371,11 +1380,183 @@ export function formatUtterancesForTranslation(gaText, utterances = []) {
   };
 }
 
-export async function translateIrish(gaText, signal = null, utterances = []) {
+function trimTailForContext(text, maxChars = MAX_OLDER_CONTEXT_CHARS) {
+  const clean = String(text || "").trim().replace(/\s+/g, " ");
+  if (clean.length <= maxChars) return clean;
+  const sliced = clean.slice(clean.length - maxChars);
+  const firstSpace = sliced.indexOf(" ");
+  return firstSpace > 0 && firstSpace < 24 ? sliced.slice(firstSpace + 1).trim() : sliced.trim();
+}
+
+export function selectTranslationContext(
+  recentSpeechCards,
+  { curStartUtcMs, curIsAd = false, nowMs = Date.now() } = {}
+) {
+  if (curIsAd || !Array.isArray(recentSpeechCards) || recentSpeechCards.length === 0) {
+    return { priorContext: [], allowPrevStitch: false, stitchTargetStartUtcMs: 0 };
+  }
+  const prev1 = recentSpeechCards[recentSpeechCards.length - 1];
+  if (
+    !prev1 ||
+    prev1.isAd ||
+    !String(prev1.ga || "").trim() ||
+    !String(prev1.en || "").trim() ||
+    !Number.isFinite(prev1.endUtcMs) ||
+    !Number.isFinite(curStartUtcMs)
+  ) {
+    return { priorContext: [], allowPrevStitch: false, stitchTargetStartUtcMs: 0 };
+  }
+  const gap1Ms = curStartUtcMs - prev1.endUtcMs;
+  if (gap1Ms < -1000 || gap1Ms > TRANSLATION_CONTEXT_MAX_GAP_MS) {
+    return { priorContext: [], allowPrevStitch: false, stitchTargetStartUtcMs: 0 };
+  }
+
+  const priorContext = [];
+  const prev2 = recentSpeechCards.length >= 2 ? recentSpeechCards[recentSpeechCards.length - 2] : null;
+  if (
+    prev2 &&
+    !prev2.isAd &&
+    String(prev2.ga || "").trim() &&
+    String(prev2.en || "").trim() &&
+    Number.isFinite(prev2.endUtcMs) &&
+    Number.isFinite(prev1.startUtcMs)
+  ) {
+    const gap2Ms = prev1.startUtcMs - prev2.endUtcMs;
+    if (gap2Ms >= -1000 && gap2Ms <= TRANSLATION_CONTEXT_MAX_GAP_MS) {
+      priorContext.push(prev2);
+    }
+  }
+  priorContext.push(prev1);
+
+  const prevAgeMs = nowMs - prev1.endUtcMs;
+  const allowPrevStitch =
+    !prev1.hasMultiSpeaker &&
+    Number.isFinite(prev1.startUtcMs) &&
+    prev1.startUtcMs > 0 &&
+    prevAgeMs <= PREV_STITCH_MAX_END_AGE_MS;
+
+  return {
+    priorContext,
+    allowPrevStitch,
+    stitchTargetStartUtcMs: allowPrevStitch ? prev1.startUtcMs : 0,
+  };
+}
+
+export function buildTranslationPrompt({
+  gaText,
+  utterances = [],
+  priorContext = [],
+  allowPrevStitch = false,
+}) {
   const { text: promptInput, hasMultiSpeaker } = formatUtterancesForTranslation(gaText, utterances);
-  const prompt = hasMultiSpeaker
-    ? `Translate Irish radio dialogue to natural English. Keep each speaker turn on its own line starting with "— ". JSON only: {"en":"string"}\n\n${promptInput}`
-    : `Translate Irish radio to natural English. JSON only: {"en":"string"}\n\n${promptInput}`;
+  const validPrior = Array.isArray(priorContext)
+    ? priorContext.filter((c) => c && String(c.ga || "").trim() && String(c.en || "").trim())
+    : [];
+
+  if (validPrior.length === 0) {
+    const prompt = hasMultiSpeaker
+      ? `Translate Irish radio dialogue to natural English. Keep each speaker turn on its own line starting with "— ". Use complete English words only (never end mid-word). Keep normal punctuation for complete sentences; if the final turn clearly ends mid-clause, leave it open without guessing an ending. JSON only: {"en":"string"}\n\n${promptInput}`
+      : `Translate Irish radio to natural English. Use complete English words only (never end mid-word). Keep normal punctuation for complete sentences; if the Irish clearly ends mid-clause, leave the English open without guessing an ending. JSON only: {"en":"string"}\n\n${promptInput}`;
+    return { prompt, hasMultiSpeaker, allowPrevStitch: false };
+  }
+
+  const prev1 = validPrior[validPrior.length - 1];
+  const prev2 = validPrior.length >= 2 ? validPrior[validPrior.length - 2] : null;
+  const contextLines = ["PREVIOUS CONTEXT (already shown — do NOT repeat in \"en\"):"];
+  if (prev2) {
+    contextLines.push("[Earlier]");
+    contextLines.push(`GA: ${trimTailForContext(prev2.ga)}`);
+    contextLines.push(`EN: ${trimTailForContext(prev2.en)}`);
+  }
+  contextLines.push("[Previous card]");
+  contextLines.push(`GA: ${String(prev1.ga).trim()}`);
+  contextLines.push(`EN: ${String(prev1.en).trim()}`);
+
+  const useStitch = Boolean(allowPrevStitch);
+  const rules = [
+    `1. Do NOT repeat content already translated in [Previous card]'s EN.`,
+    `2. Keep names, pronouns, tense, and phrasing consistent with previous context.`,
+    `3. Use complete English words only (never split an English word across cards or start/end mid-word).`,
+    `4. Start "en" lowercase (unless a proper noun or "I") ONLY when [Previous card]'s EN ended mid-sentence without ".", "?", or "!" and CURRENT IRISH continues that clause; if [Previous card]'s EN ended with ".", "?", or "!", capitalize the start of "en" normally.`,
+    `5. Keep normal punctuation for complete sentences; if CURRENT IRISH clearly ends mid-clause, leave "en" open without guessing an ending or adding a period.`,
+  ];
+  if (hasMultiSpeaker) {
+    rules.push(`6. Keep each speaker turn in "en" on its own line starting with "— ".`);
+  }
+  if (useStitch) {
+    const ruleNum = rules.length + 1;
+    rules.push(
+      `${ruleNum}. Set "prevEn" to a revised version of [Previous card]'s EN if CURRENT IRISH completes its interrupted sentence/idiom, fixes its phrasing, or [Previous card]'s EN ends with a stray period before a mid-sentence continuation (keep earlier sentences of [Previous card] intact and avoid repeating content from "en"); otherwise return "prevEn": "".`
+    );
+  }
+
+  const schemaHint = useStitch
+    ? `JSON only: {"en":"string","prevEn":"string"}`
+    : `JSON only: {"en":"string"}`;
+  const prompt =
+    `Translate CURRENT IRISH from live Irish radio to natural English ("en"), continuing seamlessly from [Previous card].\n` +
+    `Rules:\n${rules.join("\n")}\n${schemaHint}\n\n` +
+    `${contextLines.join("\n")}\n\n` +
+    `CURRENT IRISH TO TRANSLATE:\n${promptInput}`;
+
+  return { prompt, hasMultiSpeaker, allowPrevStitch: useStitch };
+}
+
+export function validatePrevEnRevision(oldPrevEn, newPrevEn, curEn = "") {
+  const oldTrim = String(oldPrevEn || "").trim();
+  const cand = String(newPrevEn || "").trim();
+  const curTrim = String(curEn || "").trim();
+  if (!oldTrim || !cand || cand === oldTrim) return "";
+
+  // Reject truncated fragments that only repeat the edited tail instead of the full card
+  if (oldTrim.length >= 25 && cand.length < Math.round(oldTrim.length * 0.4)) {
+    return "";
+  }
+  // Reject runaway revisions that accidentally swallow the current card's translation
+  if (cand.length > Math.round(oldTrim.length * 1.65) + 30) {
+    return "";
+  }
+  // Never introduce multi-speaker dash formatting onto a single-speaker card
+  if (!/(?:^|\n)—\s/.test(oldTrim) && /(?:^|\n)—\s/.test(cand)) {
+    return "";
+  }
+  if (curTrim.length >= 20) {
+    const curHead = curTrim.toLowerCase().replace(/\s+/g, " ").slice(0, 28);
+    const candNorm = cand.toLowerCase().replace(/\s+/g, " ");
+    const oldNorm = oldTrim.toLowerCase().replace(/\s+/g, " ");
+    if (curHead.length >= 20 && candNorm.includes(curHead) && !oldNorm.includes(curHead)) {
+      return "";
+    }
+  }
+  return cand;
+}
+
+export async function translateIrish(gaText, signal = null, utterances = [], options = {}) {
+  const priorContext = Array.isArray(options?.priorContext) ? options.priorContext : [];
+  const { prompt, hasMultiSpeaker, allowPrevStitch } = buildTranslationPrompt({
+    gaText,
+    utterances,
+    priorContext,
+    allowPrevStitch: Boolean(options?.allowPrevStitch),
+  });
+  const responseSchema = allowPrevStitch
+    ? {
+        type: "OBJECT",
+        properties: {
+          en: { type: "STRING" },
+          prevEn: { type: "STRING" },
+        },
+        required: ["en", "prevEn"],
+      }
+    : {
+        type: "OBJECT",
+        properties: { en: { type: "STRING" } },
+        required: ["en"],
+      };
+  const maxOutputTokens = allowPrevStitch
+    ? (hasMultiSpeaker ? 360 : 320)
+    : (hasMultiSpeaker ? 220 : 180);
+
   const json = await callGemini({
     contents: [
       {
@@ -1388,25 +1569,26 @@ export async function translateIrish(gaText, signal = null, utterances = []) {
     ],
     generationConfig: {
       responseMimeType: "application/json",
-      responseSchema: {
-        type: "OBJECT",
-        properties: { en: { type: "STRING" } },
-        required: ["en"],
-      },
+      responseSchema,
       temperature: 0.1,
-      maxOutputTokens: hasMultiSpeaker ? 220 : 180,
+      maxOutputTokens,
     },
   }, signal);
   const raw = json.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
   try {
     const parsed = JSON.parse(raw);
+    const en = String(parsed.en || "").trim();
+    const prev1En = priorContext.length > 0 ? priorContext[priorContext.length - 1]?.en || "" : "";
+    const prevEn = allowPrevStitch ? validatePrevEnRevision(prev1En, parsed.prevEn, en) : "";
     return {
-      en: String(parsed.en || "").trim(),
+      en,
+      prevEn,
       notes: [],
       isAd: detectBroadcastAdFromText(gaText),
+      hasMultiSpeaker,
     };
   } catch {
-    return { en: "", notes: [], isAd: detectBroadcastAdFromText(gaText) };
+    return { en: "", prevEn: "", notes: [], isAd: detectBroadcastAdFromText(gaText), hasMultiSpeaker };
   }
 }
 
@@ -1630,7 +1812,7 @@ async function runPublisher() {
   console.log(
     `Clois Feic Gaeilge HLS Publisher starting | Build=${PUBLISHER_BUILD.id} | Source=${RNAG_HLS_URL} | Pair=${HLS_PAIR_SEGMENTS}x10s | Concurrency=${MAX_CONCURRENT_BATCHES} | ` +
     `Audio=raw-AAC | R2=${R2_ENABLED ? `${R2_BUCKET}/${R2_OBJECT_KEY}` : "local-only"} | ` +
-    `Presence=${PRESENCE_URL || "disabled (always-on)"} | DryRun=${DRY_RUN} | Yamnet=${YAMNET_MODE} | ` +
+    `Presence=${PRESENCE_URL || "disabled (always-on)"} | DryRun=${DRY_RUN} | Yamnet=${YAMNET_MODE} | PauseSlice=${PAUSE_SLICING_ENABLED ? "on" : "off"} | ` +
     `GeminiCap=${GEMINI_DAILY_MAX_CALLS || "off"}req/${GEMINI_DAILY_MAX_TOKENS || "off"}tok`
   );
   if (PRESENCE_URL) {
@@ -1656,9 +1838,13 @@ async function runPublisher() {
   let nextBatchOrder = 1;
   let sessionEpoch = 1;
   const audioQueue = [];
+  const readyChunks = [];
   const pendingPair = [];
+  const pauseSlicer = createPauseSegmentSlicer();
   const inFlight = new Map(); // order -> entry (kept in insertion/chronological order)
   const publishedSegments = [];
+  let liveSpeechContext = [];
+  let lastEntrySettledPromise = Promise.resolve();
   let running = true;
 
   // Server-side pre-roll ad collector: buffers completed Triton pre-roll ads the publisher already
@@ -1809,6 +1995,17 @@ async function runPublisher() {
 
   const requeueBatch = (batch) => {
     if (!Array.isArray(batch) || batch.length === 0) return;
+    if (batch.length === 1 && batch[0]?._preSliced) {
+      const chunk = batch[0];
+      if (!readyChunks.some((c) => c.startUtcMs === chunk.startUtcMs)) {
+        readyChunks.push(chunk);
+        readyChunks.sort((a, b) => a.startUtcMs - b.startUtcMs);
+        while (readyChunks.length > MAX_PAUSED_BUFFER_SEGS) {
+          readyChunks.shift();
+        }
+      }
+      return;
+    }
     const seen = new Set(audioQueue.map((s) => s.seq));
     for (const seg of batch) {
       if (!seen.has(seg.seq)) {
@@ -1827,7 +2024,31 @@ async function runPublisher() {
     sessionEpoch++;
     inFlight.clear();
     audioQueue.length = 0;
+    readyChunks.length = 0;
     pendingPair.length = 0;
+    pauseSlicer.reset();
+    liveSpeechContext = [];
+    lastEntrySettledPromise = Promise.resolve();
+  };
+
+  const trimAllBuffersForBehindMs = (maxBehindMs) => {
+    const latestEndMs = Math.max(
+      audioQueue.length > 0 ? audioQueue[audioQueue.length - 1].endUtcMs : 0,
+      readyChunks.length > 0 ? readyChunks[readyChunks.length - 1].endUtcMs : 0,
+      pauseSlicer.getCarryoverEndUtcMs()
+    );
+    if (!Number.isFinite(latestEndMs) || latestEndMs <= 0) return 0;
+    const clampedBehind = Number.isFinite(maxBehindMs) ? Math.max(0, maxBehindMs) : PAUSE_KEEP_SESSION_MS;
+    const keepAfterMs = latestEndMs - (clampedBehind + LIVE_FRONTIER_CUSHION_MS);
+    let dropped = trimPausedBufferForBehindMs(audioQueue, maxBehindMs);
+    while (readyChunks.length > 0 && readyChunks[0].endUtcMs <= keepAfterMs) {
+      readyChunks.shift();
+      dropped++;
+    }
+    if (pauseSlicer.dropCarryoverIfOlderThan(keepAfterMs)) {
+      dropped++;
+    }
+    return dropped;
   };
 
   const stop = (sig) => {
@@ -1942,6 +2163,10 @@ async function runPublisher() {
       });
       if (isActiveAd) {
         pendingPair.length = 0;
+        if (PAUSE_SLICING_ENABLED) {
+          const flushedBeforeAd = pauseSlicer.flushCarryover();
+          if (flushedBeforeAd) readyChunks.push(wrapPreSlicedChunk(flushedBeforeAd, 0));
+        }
         collectPreRollAdSegment({ parsed, durSec: seg.durSec });
         console.log(
           `Segment #${seg.seq}: Skipping active Triton pre-roll ad ` +
@@ -1961,6 +2186,7 @@ async function runPublisher() {
         seq: seg.seq,
         startUtcMs: seg.startUtcMs,
         endUtcMs: seg.endUtcMs,
+        isDiscontinuity: Boolean(seg.isDiscontinuity),
         audioBytes: parsed.audioBytes,
       });
       while (audioQueue.length > MAX_PAUSED_BUFFER_SEGS) {
@@ -1971,6 +2197,143 @@ async function runPublisher() {
     return queuedAny;
   };
 
+  const wrapPreSlicedChunk = (chunk, preGateMs = 0) => ({
+    seq: chunk.seq,
+    startUtcMs: chunk.startUtcMs,
+    endUtcMs: chunk.endUtcMs,
+    audioBytes: chunk.audioBytes,
+    _preSliced: true,
+    _preGateMs: preGateMs,
+    _sliceInfo: chunk.sliceInfo || null,
+    _cachedGate: {
+      ...(chunk.gate || {}),
+      hasSpokenIrish: chunk.kind !== "music",
+      category: chunk.kind === "music" ? (chunk.category || chunk.gate?.category || "music") : "spoken_irish",
+      yamnet: {
+        ...(chunk.gate?.yamnet || {}),
+        env: chunk.envB64 || "",
+        vocalEnv: chunk.vocalEnv || null,
+      },
+    },
+  });
+
+  const handleGeminiCapPause = async (err) => {
+    const isBudget = Boolean(err?.isBudgetCap);
+    geminiPausedUntilMs = isBudget ? computeAbairResetUtcMs(null) : Date.now() + 3600000;
+    geminiPauseReason = isBudget
+      ? "Subtitles paused — daily Gemini budget limit reached (resets Midnight UTC)"
+      : "Subtitles paused — Gemini monthly spend cap reached";
+    childUrl = "";
+    resetSessionQueues();
+    console.warn(
+      `${geminiPauseReason} — pausing RTÉ/Gemini/ABAIR until ${new Date(geminiPausedUntilMs).toISOString()}`
+    );
+    await publishNow(geminiPauseReason, false);
+  };
+
+  const classifyAndSliceNextRawSegment = async (segItem, epochAtStart) => {
+    const tGate = Date.now();
+    const segDurSec = Math.max(1, (segItem.endUtcMs - segItem.startUtcMs) / 1000);
+    const gateSignal = AbortSignal.timeout(16000);
+    let yamnet = segItem._cachedYamnet || null;
+    if (!yamnet) {
+      yamnet = await runYamnetClassifier(segItem.audioBytes, segDurSec, gateSignal);
+      if (yamnet) segItem._cachedYamnet = yamnet;
+    }
+    if (epochAtStart !== sessionEpoch || !running) return "discard";
+
+    if (!yamnet) {
+      const flushed = pauseSlicer.flushCarryover();
+      if (flushed) readyChunks.push(wrapPreSlicedChunk(flushed, 0));
+      readyChunks.push(segItem);
+      return "ok";
+    }
+
+    let gate;
+    if (yamnet.decision === "speech") {
+      gate = {
+        hasSpokenIrish: true,
+        category: "spoken_irish",
+        speechStartSec: yamnet.speechStartSec,
+        speechEndSec: yamnet.speechEndSec,
+        gateSource: "yamnet",
+        yamnetReason: yamnet.reason,
+        yamnet,
+      };
+    } else if (yamnet.decision === "music") {
+      gate = {
+        hasSpokenIrish: false,
+        category: yamnet.category || "music",
+        speechStartSec: 0,
+        speechEndSec: 0,
+        gateSource: "yamnet",
+        yamnetReason: yamnet.reason,
+        yamnet,
+      };
+    } else {
+      if (PRESENCE_URL && !(await fetchListenerPresence()).active) {
+        audioQueue.unshift(segItem);
+        if (!isPaused) {
+          isPaused = true;
+          pausedAtMs = Date.now();
+          pausedIdleCleared = false;
+          await publishNow("Paused (tap Play to resume subtitles)");
+        }
+        return "paused";
+      }
+      const m = yamnet.metrics || {};
+      console.log(
+        `Segment #${segItem.seq}: YAMNet borderline (${yamnet.reason}, ` +
+        `sp=${m.meanSpeech ?? "?"}/${m.maxSpeech ?? "?"} mu=${m.meanMusic ?? "?"} sg=${m.maxSinging ?? "?"}, ` +
+        `${yamnet.totalMs}ms, rss=${yamnet.rssMb}MB) -> Gemini gate`
+      );
+      try {
+        const geminiGate = await detectSpokenIrish(segItem.audioBytes, "audio/aac", segDurSec, gateSignal);
+        gate = { ...geminiGate, gateSource: "gemini", yamnet };
+      } catch (gateErr) {
+        if (gateErr?.source === "gemini" && (gateErr?.isSpendCap || gateErr?.isBudgetCap)) {
+          await handleGeminiCapPause(gateErr);
+          return "cap";
+        }
+        const flushed = pauseSlicer.flushCarryover();
+        if (flushed) readyChunks.push(wrapPreSlicedChunk(flushed, 0));
+        console.warn(`Segment #${segItem.seq} skipped after Gemini gate error: ${gateErr?.message || "unknown"}`);
+        return "error";
+      }
+    }
+
+    if (epochAtStart !== sessionEpoch || !running) return "discard";
+    const preGateMs = Date.now() - tGate;
+    const emitted = gate.hasSpokenIrish
+      ? pauseSlicer.pushSpeechSegment({
+          seq: segItem.seq,
+          startUtcMs: segItem.startUtcMs,
+          endUtcMs: segItem.endUtcMs,
+          audioBytes: segItem.audioBytes,
+          isDiscontinuity: segItem.isDiscontinuity,
+          gate,
+          envB64: yamnet.env || "",
+          vocalEnv: yamnet.vocalEnv || null,
+        })
+      : pauseSlicer.pushMusicSegment({
+          seq: segItem.seq,
+          startUtcMs: segItem.startUtcMs,
+          endUtcMs: segItem.endUtcMs,
+          audioBytes: segItem.audioBytes,
+          isDiscontinuity: segItem.isDiscontinuity,
+          gate,
+          envB64: yamnet.env || "",
+          vocalEnv: yamnet.vocalEnv || null,
+          category: gate.category,
+          isEnglish: gate.category === "spoken_english",
+        });
+
+    for (const chunk of emitted) {
+      readyChunks.push(wrapPreSlicedChunk(chunk, preGateMs));
+    }
+    return "ok";
+  };
+
   const BATCH_DEADLINE_MS = 34000;
   const launchBatchWorker = (batch, epochAtStart) => {
     const order = nextBatchOrder++;
@@ -1978,6 +2341,12 @@ async function runPublisher() {
     const endUtcMs = batch[batch.length - 1].endUtcMs;
     const combinedAac = Buffer.concat(batch.map((b) => b.audioBytes));
     const fp = extractAdtsFingerprints(combinedAac);
+    const prevSettled = lastEntrySettledPromise;
+    let resolveSettled;
+    const mySettled = new Promise((resolve) => {
+      resolveSettled = resolve;
+    });
+    lastEntrySettledPromise = mySettled;
     const entry = {
       order,
       epoch: epochAtStart,
@@ -1985,6 +2354,8 @@ async function runPublisher() {
       startUtcMs,
       endUtcMs,
       fp,
+      stitchTargetStartUtcMs: 0,
+      sliceInfo: batch[0]?._sliceInfo || null,
       done: false,
       kind: "pending",
     };
@@ -1993,7 +2364,7 @@ async function runPublisher() {
     (async () => {
       const tStart = Date.now();
       const batchDeadlineSignal = AbortSignal.timeout(BATCH_DEADLINE_MS);
-      let gateMs = 0;
+      let gateMs = Number(batch[0]?._preGateMs || 0);
       let abairMs = 0;
       let trMs = 0;
       try {
@@ -2056,8 +2427,8 @@ async function runPublisher() {
             if (yamnetShadow) batch[0]._cachedYamnetShadow = yamnetShadow;
           }
           batch[0]._cachedGate = gate;
+          gateMs = Date.now() - tGate;
         }
-        gateMs = Date.now() - tGate;
         if (epochAtStart !== sessionEpoch || !running) {
           entry.kind = "discard";
           return;
@@ -2073,6 +2444,10 @@ async function runPublisher() {
               gateMs,
             });
           }
+          await prevSettled;
+          if (epochAtStart === sessionEpoch && running) {
+            liveSpeechContext = [];
+          }
           entry.kind = "music";
           entry.gate = gate;
           entry.category = gate.category;
@@ -2081,6 +2456,7 @@ async function runPublisher() {
           return;
         }
         if (PRESENCE_URL && !(await fetchListenerPresence()).active) {
+          await prevSettled;
           entry.kind = "halted";
           entry.haltReason = "Listener left foreground mid-segment — preserving segment in RAM before ABAIR (0 ABAIR tokens).";
           return;
@@ -2121,6 +2497,10 @@ async function runPublisher() {
           });
         }
         if (isNoiseText(gaRaw)) {
+          await prevSettled;
+          if (epochAtStart === sessionEpoch && running) {
+            liveSpeechContext = [];
+          }
           entry.kind = "music";
           entry.gate = gate;
           entry.category = "noise";
@@ -2128,15 +2508,33 @@ async function runPublisher() {
           entry.timings = { totalMs: Date.now() - tStart, gateMs, abairMs, trMs };
           return;
         }
-        let tr = { en: "", notes: [], isAd: false };
         if (PRESENCE_URL && !(await fetchListenerPresence()).active) {
+          await prevSettled;
           entry.kind = "halted";
           entry.haltReason = "Listener left foreground after ABAIR — preserving transcript in RAM before Gemini translation (0 extra tokens).";
           return;
         }
+
+        // Wait for the chronologically preceding batch to finish its music/translation step so
+        // rolling context and boundary stitching always observe exact contiguous history.
+        await prevSettled;
+        if (epochAtStart !== sessionEpoch || !running) {
+          entry.kind = "discard";
+          return;
+        }
+
+        const curIsAd = detectBroadcastAdFromText(gaRaw);
+        const trCtx = selectTranslationContext(liveSpeechContext, {
+          curStartUtcMs: startUtcMs,
+          curIsAd,
+        });
+        let tr = { en: "", prevEn: "", notes: [], isAd: curIsAd, hasMultiSpeaker: false };
         try {
           const tTr = Date.now();
-          tr = await translateIrish(gaRaw, batchDeadlineSignal, utterances);
+          tr = await translateIrish(gaRaw, batchDeadlineSignal, utterances, {
+            priorContext: trCtx.priorContext,
+            allowPrevStitch: trCtx.allowPrevStitch,
+          });
           trMs = Date.now() - tTr;
         } catch (trErr) {
           if (trErr?.isSpendCap || trErr?.isBudgetCap) {
@@ -2148,6 +2546,36 @@ async function runPublisher() {
           entry.kind = "discard";
           return;
         }
+
+        if (tr.prevEn && trCtx.stitchTargetStartUtcMs > 0) {
+          entry.stitchTargetStartUtcMs = trCtx.stitchTargetStartUtcMs;
+          if (
+            liveSpeechContext.length > 0 &&
+            liveSpeechContext[liveSpeechContext.length - 1].startUtcMs === trCtx.stitchTargetStartUtcMs
+          ) {
+            liveSpeechContext[liveSpeechContext.length - 1] = {
+              ...liveSpeechContext[liveSpeechContext.length - 1],
+              en: tr.prevEn,
+            };
+          }
+        }
+        if (curIsAd || !tr.en) {
+          liveSpeechContext = [];
+        } else {
+          const baseCtx = trCtx.priorContext.length > 0 ? liveSpeechContext : [];
+          liveSpeechContext = [
+            ...baseCtx,
+            {
+              startUtcMs,
+              endUtcMs,
+              ga: gaRaw,
+              en: tr.en,
+              isAd: false,
+              hasMultiSpeaker: Boolean(tr.hasMultiSpeaker),
+            },
+          ].slice(-2);
+        }
+
         entry.kind = "speech";
         entry.gate = gate;
         entry.gaRaw = gaRaw;
@@ -2156,6 +2584,10 @@ async function runPublisher() {
         entry.tr = tr;
         entry.timings = { totalMs: Date.now() - tStart, gateMs, abairMs, trMs };
       } catch (segErr) {
+        await prevSettled;
+        if (epochAtStart === sessionEpoch && running) {
+          liveSpeechContext = [];
+        }
         if (segErr?.source === "abair" && (segErr?.isQuotaError || isAbairQuotaOrAuthError(segErr?.httpStatus, segErr?.message))) {
           entry.kind = "quota";
           entry.error = segErr;
@@ -2168,6 +2600,7 @@ async function runPublisher() {
         }
       } finally {
         entry.done = true;
+        resolveSettled();
       }
     })();
   };
@@ -2234,17 +2667,7 @@ async function runPublisher() {
       }
 
       if (entry.kind === "gemini_cap") {
-        const isBudget = Boolean(entry.error?.isBudgetCap);
-        geminiPausedUntilMs = isBudget ? computeAbairResetUtcMs(null) : Date.now() + 3600000;
-        geminiPauseReason = isBudget
-          ? "Subtitles paused — daily Gemini budget limit reached (resets Midnight UTC)"
-          : "Subtitles paused — Gemini monthly spend cap reached";
-        childUrl = "";
-        resetSessionQueues();
-        console.warn(
-          `${geminiPauseReason} — pausing RTÉ/Gemini/ABAIR until ${new Date(geminiPausedUntilMs).toISOString()}`
-        );
-        await publishNow(geminiPauseReason, false);
+        await handleGeminiCapPause(entry.error);
         continue;
       }
 
@@ -2373,6 +2796,27 @@ async function runPublisher() {
           ...(aligned.st.length >= 2 ? { st: aligned.st } : {}),
           ...(segEnv ? { env: segEnv } : {}),
         };
+        let didStitchPrev = false;
+        if (entry.tr?.prevEn && entry.stitchTargetStartUtcMs > 0) {
+          const prevSeg = publishedSegments[publishedSegments.length - 1];
+          if (
+            prevSeg &&
+            !prevSeg.isMusic &&
+            !prevSeg.isAd &&
+            prevSeg.startUtcMs === entry.stitchTargetStartUtcMs &&
+            Date.now() - prevSeg.endUtcMs <= PREV_STITCH_MAX_END_AGE_MS
+          ) {
+            prevSeg.en = entry.tr.prevEn;
+            didStitchPrev = true;
+          }
+        }
+        const segDurLabel = `${((entry.endUtcMs - entry.startUtcMs) / 1000).toFixed(1)}s`;
+        const sliceTag = entry.sliceInfo
+          ? (entry.sliceInfo.carriedInMs > 0 || entry.sliceInfo.carriedOutMs > 0
+              ? ` [cut ${segDurLabel} ${entry.sliceInfo.reason}]`
+              : "")
+          : "";
+        const stitchTag = didStitchPrev ? " [stitch]" : "";
         const spanTag =
           item.speechStartUtcMs > entry.startUtcMs || item.speechEndUtcMs < entry.endUtcMs
             ? ` [speech ${((item.speechStartUtcMs - entry.startUtcMs) / 1000).toFixed(1)}-${((item.speechEndUtcMs - entry.startUtcMs) / 1000).toFixed(1)}s]`
@@ -2386,7 +2830,7 @@ async function runPublisher() {
         const timingTag = tm
           ? ` (${(tm.totalMs / 1000).toFixed(1)}s: ${gatePrefix}${(tm.gateMs / 1000).toFixed(1)} ${asrPrefix}${(tm.abairMs / 1000).toFixed(1)} t${(tm.trMs / 1000).toFixed(1)})`
           : "";
-        console.log(`Segment #${entry.batch[0].seq}${item.isAd ? " [AD]" : ""}${uttTag}${spanTag}${timingTag}: ${item.ga.slice(0, 72)}`);
+        console.log(`Segment #${entry.batch[0].seq}${item.isAd ? " [AD]" : ""}${sliceTag}${stitchTag}${uttTag}${spanTag}${timingTag}: ${item.ga.slice(0, 72)}`);
       }
 
       if (item) {
@@ -2471,10 +2915,10 @@ async function runPublisher() {
         } else {
           pausedAtMs = 0;
           await pollChildPlaylistIntoQueue(true).catch(() => {});
-          const dropped = trimPausedBufferForBehindMs(audioQueue, presence.maxBehindMs);
+          const dropped = trimAllBuffersForBehindMs(presence.maxBehindMs);
           console.log(
             `Resuming existing RTÉ HLS session after ${Math.round(pausedForMs / 1000)}s pause ` +
-            `(queued=${audioQueue.length}, dropped=${dropped}, behind=${Math.round(presence.maxBehindMs / 1000)}s).`
+            `(queued=${audioQueue.length + readyChunks.length}, dropped=${dropped}, behind=${Math.round(presence.maxBehindMs / 1000)}s).`
           );
           await publishNow(`Live (${new Date().toLocaleTimeString("en-IE")})`);
         }
@@ -2564,14 +3008,30 @@ async function runPublisher() {
         }
       }
 
-      if (audioQueue.length > 1) {
-        trimPausedBufferForBehindMs(audioQueue, presence.maxBehindMs);
+      if (audioQueue.length + readyChunks.length > 1) {
+        trimAllBuffersForBehindMs(presence.maxBehindMs);
       }
 
       const hasPendingHalted = Array.from(inFlight.values()).some((e) => e.done && e.kind === "halted");
-      while (!hasPendingHalted && audioQueue.length > 0 && inFlight.size < MAX_CONCURRENT_BATCHES && running) {
+      while (!hasPendingHalted && inFlight.size < MAX_CONCURRENT_BATCHES && running) {
+        if (readyChunks.length > 0) {
+          const chunk = readyChunks.shift();
+          if (!chunk) break;
+          launchBatchWorker([chunk], sessionEpoch);
+          processedAny = true;
+          continue;
+        }
+        if (audioQueue.length === 0) break;
         const segItem = audioQueue.shift();
         if (!segItem) break;
+        if (PAUSE_SLICING_ENABLED) {
+          const sliceOutcome = await classifyAndSliceNextRawSegment(segItem, sessionEpoch);
+          if (sliceOutcome === "paused" || sliceOutcome === "cap" || sliceOutcome === "discard") {
+            break;
+          }
+          processedAny = true;
+          continue;
+        }
         // Guard against pairing non-contiguous segments across gaps/trims when HLS_PAIR_SEGMENTS=2
         if (pendingPair.length > 0 && segItem.seq !== pendingPair[pendingPair.length - 1].seq + 1) {
           const orphanBatch = pendingPair.splice(0);

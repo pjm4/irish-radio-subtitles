@@ -47,7 +47,7 @@ COPY LICENSE NOTICE ./
 COPY LICENSES ./LICENSES/
 COPY lib ./lib/
 COPY server.mjs ad-cache.mjs ./
-COPY publisher/hls-publisher.mjs publisher/word-align.mjs ./publisher/
+COPY publisher/hls-publisher.mjs publisher/word-align.mjs publisher/segment-slicer.mjs ./publisher/
 COPY publisher/yamnet/yamnet-gate.mjs ./publisher/yamnet/yamnet-gate.mjs
 COPY docker-entrypoint.sh ./docker-entrypoint.sh
 

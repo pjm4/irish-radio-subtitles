@@ -14,6 +14,7 @@ import {
   sliceAdtsIntoChunks,
 } from "../ad-cache.mjs";
 import {
+  buildTranslationPrompt,
   classifyYamnetOutcome,
   computeSpeechSpanUtcMs,
   detectBroadcastAdFromText,
@@ -22,8 +23,16 @@ import {
   nextModelCooldownMs,
   normalizeAbairSubtitlesTranscript,
   parseHlsMediaPlaylist,
+  selectTranslationContext,
   trimPausedBufferForBehindMs,
+  validatePrevEnRevision,
 } from "../publisher/hls-publisher.mjs";
+import {
+  SLICER_DEFAULTS,
+  createPauseSegmentSlicer,
+  findOptimalPauseCut,
+  sliceAdtsBufferAtMs,
+} from "../publisher/segment-slicer.mjs";
 import { alignSegmentWords, estimateIrishWordWeight } from "../publisher/word-align.mjs";
 import { computeLogRmsEnvelope, computeVocalBandEnvelope, scoreYamnetFrames } from "../publisher/yamnet/yamnet-gate.mjs";
 import siteWorker from "../cloudflare-worker/site-worker.js";
@@ -689,4 +698,296 @@ test("play-release signs verifiable RS256 JWTs and calls Play Developer API v3 e
   assert.equal(calls.length, 4);
   assert.equal(calls[2].headers.Authorization, "Bearer tok_test_123");
   assert.equal(calls[2].headers["Content-Type"], "application/octet-stream");
+});
+
+test("translation context selection, prompt building, and prevEn boundary stitch guardrails enforce continuity safely", () => {
+  const now = 1_700_000_050_000;
+  const card1 = {
+    startUtcMs: now - 30_000,
+    endUtcMs: now - 20_000,
+    ga: "Bhí cruinniú mór i nGaillimh inné.",
+    en: "There was a big meeting in Galway yesterday.",
+    isAd: false,
+    hasMultiSpeaker: false,
+  };
+  const card2 = {
+    startUtcMs: now - 20_000,
+    endUtcMs: now - 10_000,
+    ga: "Dúirt an tAire go raibh plean nua a bhí",
+    en: "The Minister said there was a new plan that was",
+    isAd: false,
+    hasMultiSpeaker: false,
+  };
+
+  // 1. Contiguous fresh cards enable both 2-card context and prevEn boundary stitch
+  const ctx = selectTranslationContext([card1, card2], { curStartUtcMs: now - 10_000, nowMs: now });
+  assert.equal(ctx.priorContext.length, 2);
+  assert.equal(ctx.allowPrevStitch, true);
+  assert.equal(ctx.stitchTargetStartUtcMs, card2.startUtcMs);
+
+  // 2. Gap > 2.5s resets context completely
+  const gapped = selectTranslationContext([card1, card2], { curStartUtcMs: now - 5_000, nowMs: now });
+  assert.equal(gapped.priorContext.length, 0);
+  assert.equal(gapped.allowPrevStitch, false);
+
+  // 3. Stale prev1 (> 34s past endUtcMs) keeps forward context but disables retroactive stitch
+  const stale = selectTranslationContext([card1, card2], { curStartUtcMs: now - 10_000, nowMs: now + 30_000 });
+  assert.equal(stale.priorContext.length, 2);
+  assert.equal(stale.allowPrevStitch, false);
+  assert.equal(stale.stitchTargetStartUtcMs, 0);
+
+  // 4. Multi-speaker prev1 keeps forward context but disables retroactive stitch
+  const multiPrev = selectTranslationContext(
+    [card1, { ...card2, hasMultiSpeaker: true }],
+    { curStartUtcMs: now - 10_000, nowMs: now }
+  );
+  assert.equal(multiPrev.priorContext.length, 2);
+  assert.equal(multiPrev.allowPrevStitch, false);
+
+  // 5. Ad resets context
+  const adCtx = selectTranslationContext([card1, card2], { curStartUtcMs: now - 10_000, curIsAd: true, nowMs: now });
+  assert.equal(adCtx.priorContext.length, 0);
+
+  // 6. Prompt shapes: standalone, context-only, and context + stitch
+  const standalone = buildTranslationPrompt({ gaText: "Dia dhuit ar maidin." });
+  assert.equal(standalone.allowPrevStitch, false);
+  assert.ok(standalone.prompt.includes("mid-clause"));
+  assert.ok(standalone.prompt.includes("complete English words"));
+  assert.ok(!standalone.prompt.includes("prevEn"));
+
+  const ctxOnly = buildTranslationPrompt({
+    gaText: "acu le foilsiú an tseachtain seo chugainn.",
+    priorContext: [card1, card2],
+    allowPrevStitch: false,
+  });
+  assert.equal(ctxOnly.allowPrevStitch, false);
+  assert.ok(ctxOnly.prompt.includes("[Earlier]") && ctxOnly.prompt.includes("[Previous card]"));
+  assert.ok(ctxOnly.prompt.includes("never split an English word"));
+  assert.ok(ctxOnly.prompt.includes("capitalize the start"));
+  assert.ok(!ctxOnly.prompt.includes('"prevEn"'));
+
+  const withStitch = buildTranslationPrompt({
+    gaText: "acu le foilsiú an tseachtain seo chugainn.",
+    priorContext: [card1, card2],
+    allowPrevStitch: true,
+  });
+  assert.equal(withStitch.allowPrevStitch, true);
+  assert.ok(withStitch.prompt.includes('"prevEn"'));
+  assert.ok(withStitch.prompt.includes(card2.ga));
+
+  // 7. validatePrevEnRevision guardrails
+  assert.equal(
+    validatePrevEnRevision(
+      "The Minister said there was a new plan that was.",
+      "The Minister said there was a new plan they had",
+      "to publish next week."
+    ),
+    "The Minister said there was a new plan they had"
+  );
+  // Reject unchanged or empty
+  assert.equal(validatePrevEnRevision("Hello world.", "Hello world.", "Next."), "");
+  assert.equal(validatePrevEnRevision("Hello world.", "", "Next."), "");
+  // Reject truncated tail-only fragment
+  assert.equal(
+    validatePrevEnRevision(
+      "The Minister spoke at length about housing and said there was a new plan that was",
+      "plan they had",
+      "to publish next week."
+    ),
+    ""
+  );
+  // Reject runaway revision that swallows current card's translation
+  assert.equal(
+    validatePrevEnRevision(
+      "The Minister said there was a plan.",
+      "The Minister said there was a plan to publish next week in Galway for all local councils.",
+      "to publish next week in Galway for all local councils."
+    ),
+    ""
+  );
+  // Reject unexpected multi-speaker dashes on single-speaker card
+  assert.equal(
+    validatePrevEnRevision("The Minister spoke clearly.", "— The Minister spoke clearly.", "Next."),
+    ""
+  );
+});
+
+test("segment-slicer splits raw ADTS at vocal pauses, preserves bit-exact fingerprints, and pads short pre-music carryovers", () => {
+  // 1. Synthetic 430-frame 44.1 kHz ADTS segment (~9985ms)
+  const makeAdtsWithSeed = (count, seed) => {
+    const frameLen = 7 + 40;
+    const out = Buffer.alloc(count * frameLen);
+    for (let i = 0; i < count; i++) {
+      const base = i * frameLen;
+      out[base] = 0xff;
+      out[base + 1] = 0xf1;
+      out[base + 2] = 0x40 | (4 << 2); // 44.1 kHz
+      out[base + 3] = 0x80 | ((frameLen >> 11) & 0x03);
+      out[base + 4] = (frameLen >> 3) & 0xff;
+      out[base + 5] = ((frameLen & 0x07) << 5) | 0x1f;
+      out[base + 6] = 0xfc;
+      out[base + 7] = seed & 0xff;
+      out[base + 8] = i & 0xff;
+      out[base + 9] = (i >> 8) & 0xff;
+      for (let p = 3; p < 40; p++) {
+        out[base + 7 + p] = (seed * 97 + i * 31 + p * 7) & 0xff;
+      }
+    }
+    return out;
+  };
+
+  const seg1Audio = makeAdtsWithSeed(430, 1);
+  const seg2Audio = makeAdtsWithSeed(430, 2);
+  const seg3MusicAudio = makeAdtsWithSeed(430, 3);
+  const segDurMs = parseAdtsFrames(seg1Audio).durationMs; // 9985ms
+
+  // Exact ADTS frame split check
+  const split = sliceAdtsBufferAtMs(seg1Audio, 8200);
+  assert.ok(split);
+  assert.equal(split.headBytes.length + split.tailBytes.length, seg1Audio.length);
+  assert.equal(
+    parseAdtsFrames(split.headBytes).frames.length + parseAdtsFrames(split.tailBytes).frames.length,
+    430
+  );
+  assert.ok(Math.abs(split.actualCutMs - 8200) <= 25);
+
+  // 2. findOptimalPauseCut scenarios
+  // (a) 400ms silence valley at 8.0s-8.4s followed by active speech -> cuts inside valley
+  const dbPause = new Float32Array(400).fill(-14);
+  for (let b = 320; b < 336; b++) dbPause[b] = -52; // 8000ms..8400ms
+  const cutA = findOptimalPauseCut({ vocalEnv: { hopMs: 25, db: dbPause }, segDurMs });
+  assert.equal(cutA.reason, "pause_valley");
+  assert.ok(cutA.cutMs >= 8050 && cutA.cutMs <= 8350, `Unexpected cutMs: ${cutA.cutMs}`);
+
+  // (b) Trailing silence at 9.6s-10.0s -> keeps full segment (trailing_pause)
+  const dbTrailing = new Float32Array(400).fill(-14);
+  for (let b = 384; b < 400; b++) dbTrailing[b] = -52;
+  const cutB = findOptimalPauseCut({ vocalEnv: { hopMs: 25, db: dbTrailing }, segDurMs });
+  assert.equal(cutB.cutMs, segDurMs);
+  assert.equal(cutB.reason, "trailing_pause");
+
+  // (c) Speech ended early (6.5s) -> keeps full segment
+  const cutC = findOptimalPauseCut({
+    vocalEnv: { hopMs: 25, db: dbPause },
+    segDurMs,
+    speechEndSec: 6.5,
+  });
+  assert.equal(cutC.cutMs, segDurMs);
+  assert.equal(cutC.reason, "speech_ended_early");
+
+  // (d) Low dynamic range music bed -> keeps full segment when within MAX_EMIT_MS
+  const dbFlat = new Float32Array(400).fill(-15);
+  const cutD = findOptimalPauseCut({ vocalEnv: { hopMs: 25, db: dbFlat }, segDurMs });
+  assert.equal(cutD.cutMs, segDurMs);
+  assert.equal(cutD.reason, "low_dynamic_range");
+
+  // 3. Stateful createPauseSegmentSlicer: Speech #1 -> Speech #2 -> Music #3
+  const slicer = createPauseSegmentSlicer();
+  const baseUtc = 1_700_000_000_000;
+  const envB64 = Buffer.alloc(200, 180).toString("base64");
+
+  const out1 = slicer.pushSpeechSegment({
+    seq: 10,
+    startUtcMs: baseUtc,
+    endUtcMs: baseUtc + segDurMs,
+    audioBytes: seg1Audio,
+    isDiscontinuity: false,
+    gate: { hasSpokenIrish: true, category: "spoken_irish", speechStartSec: 0, speechEndSec: 10 },
+    envB64,
+    vocalEnv: { hopMs: 25, db: dbPause },
+  });
+  assert.equal(out1.length, 1);
+  assert.equal(slicer.hasCarryover(), true);
+  assert.equal(out1[0].startUtcMs, baseUtc);
+  assert.ok(out1[0].endUtcMs > baseUtc + 8000 && out1[0].endUtcMs < baseUtc + 8400);
+
+  // Seg #2 has a pause at 8.7s-9.1s (leaving ~1.1s short carryover < 2.2s before Music #3!)
+  const dbLatePause = new Float32Array(400).fill(-14);
+  for (let b = 348; b < 364; b++) dbLatePause[b] = -52; // 8700ms..9100ms
+  const out2 = slicer.pushSpeechSegment({
+    seq: 11,
+    startUtcMs: baseUtc + segDurMs,
+    endUtcMs: baseUtc + segDurMs * 2,
+    audioBytes: seg2Audio,
+    isDiscontinuity: false,
+    gate: { hasSpokenIrish: true, category: "spoken_irish", speechStartSec: 0, speechEndSec: 10 },
+    envB64,
+    vocalEnv: { hopMs: 25, db: dbLatePause },
+  });
+  assert.equal(out2.length, 1);
+  assert.equal(out2[0].startUtcMs, out1[0].endUtcMs, "Chunk 2 must start seamlessly where Chunk 1 ended");
+  assert.ok(out2[0].endUtcMs - out2[0].startUtcMs >= 10000 && out2[0].endUtcMs - out2[0].startUtcMs <= SLICER_DEFAULTS.MAX_EMIT_MS);
+
+  // Verify ADTS fingerprint UTC parity on spliced Chunk #2 against raw original segments!
+  const splicedFps = extractAdtsFingerprints(out2[0].audioBytes, 4);
+  assert.equal(splicedFps.length, 4);
+  const raw1Parsed = parseAdtsFrames(seg1Audio);
+  const raw2Parsed = parseAdtsFrames(seg2Audio);
+  const raw1Idx = indexAdtsHashes(raw1Parsed.buf, raw1Parsed.frames, raw1Parsed.sampleRate);
+  const raw2Idx = indexAdtsHashes(raw2Parsed.buf, raw2Parsed.frames, raw2Parsed.sampleRate);
+  let matchedRawCount = 0;
+  for (const [offMs, hashHex] of splicedFps) {
+    const chunkUtc = out2[0].startUtcMs + offMs;
+    if (raw1Idx.has(hashHex)) {
+      const origUtc = baseUtc + raw1Idx.get(hashHex);
+      assert.ok(Math.abs(chunkUtc - origUtc) <= 2, `Chunk 2 fp drift vs seg1: ${chunkUtc - origUtc}ms`);
+      matchedRawCount++;
+    } else if (raw2Idx.has(hashHex)) {
+      const origUtc = baseUtc + segDurMs + raw2Idx.get(hashHex);
+      assert.ok(Math.abs(chunkUtc - origUtc) <= 2, `Chunk 2 fp drift vs seg2: ${chunkUtc - origUtc}ms`);
+      matchedRawCount++;
+    }
+  }
+  assert.ok(matchedRawCount >= 3, `Expected >=3 exact raw ADTS fp matches across splice, got ${matchedRawCount}`);
+
+  // Seg #3 is Music while carryover is ~1.0s (< 2.2s MIN_SAFE_FLUSH_MS) -> pads carryover safely >= 2.2s!
+  const out3 = slicer.pushMusicSegment({
+    seq: 12,
+    startUtcMs: baseUtc + segDurMs * 2,
+    endUtcMs: baseUtc + segDurMs * 3,
+    audioBytes: seg3MusicAudio,
+    isDiscontinuity: false,
+    gate: { hasSpokenIrish: false, category: "music", speechStartSec: 0, speechEndSec: 0 },
+    envB64,
+    vocalEnv: { hopMs: 25, db: dbFlat },
+    category: "music",
+  });
+  assert.equal(out3.length, 2);
+  assert.equal(out3[0].kind, "speech");
+  assert.equal(out3[1].kind, "music");
+  assert.equal(out3[0].startUtcMs, out2[0].endUtcMs);
+  assert.equal(out3[1].startUtcMs, out3[0].endUtcMs);
+  assert.equal(out3[1].endUtcMs, baseUtc + segDurMs * 3);
+  assert.ok(
+    out3[0].endUtcMs - out3[0].startUtcMs >= SLICER_DEFAULTS.MIN_SAFE_FLUSH_MS,
+    `Expected padded flush >= ${SLICER_DEFAULTS.MIN_SAFE_FLUSH_MS}ms, got ${out3[0].endUtcMs - out3[0].startUtcMs}ms`
+  );
+  assert.ok(out3[0].gate.speechEndSec < (out3[0].endUtcMs - out3[0].startUtcMs) / 1000);
+  assert.equal(slicer.hasCarryover(), false);
+
+  // 4. Discontinuity flushes prior carryover cleanly without merging across gap
+  slicer.pushSpeechSegment({
+    seq: 20,
+    startUtcMs: baseUtc + 100_000,
+    endUtcMs: baseUtc + 100_000 + segDurMs,
+    audioBytes: seg1Audio,
+    isDiscontinuity: false,
+    gate: { hasSpokenIrish: true, category: "spoken_irish", speechStartSec: 0, speechEndSec: 10 },
+    envB64,
+    vocalEnv: { hopMs: 25, db: dbPause },
+  });
+  assert.equal(slicer.hasCarryover(), true);
+  const discOut = slicer.pushSpeechSegment({
+    seq: 25,
+    startUtcMs: baseUtc + 150_000,
+    endUtcMs: baseUtc + 150_000 + segDurMs,
+    audioBytes: seg2Audio,
+    isDiscontinuity: true,
+    gate: { hasSpokenIrish: true, category: "spoken_irish", speechStartSec: 0, speechEndSec: 10 },
+    envB64,
+    vocalEnv: { hopMs: 25, db: dbTrailing },
+  });
+  assert.equal(discOut.length, 2);
+  assert.equal(discOut[0].endUtcMs, baseUtc + 100_000 + segDurMs);
+  assert.equal(discOut[1].startUtcMs, baseUtc + 150_000);
 });
