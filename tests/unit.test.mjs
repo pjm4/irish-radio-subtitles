@@ -530,12 +530,25 @@ test("cloudflare site-worker serves real app icons, tactile theme switch, valid 
       assert.ok(footer.includes("Source Code") && footer.includes('data-contact="text"'));
     }
     assert.ok(html.includes('src="/favicon.png"') && html.includes('src="/favicon-dark.jpg"'));
+    assert.ok(csp.includes("img-src 'self' data: https://raw.githubusercontent.com"), `Expected raw GitHub img-src in CSP on ${route}`);
     if (route === "/") {
       assert.ok(!html.includes('class="actions"'));
       assert.ok(!html.includes('class="eyebrow"'));
       assert.ok(html.includes("<h1>") && html.includes("Landscape Mode") && html.includes("English or Irish"));
+      assert.ok(html.includes('id="lightbox"') && html.includes('class="shots"'));
+      const screenshotFiles = fs
+        .readdirSync(new URL("../docs/screenshots", import.meta.url))
+        .filter((f) => f.endsWith(".png"));
+      assert.equal(screenshotFiles.length, 8, "Expected 8 screenshot PNGs in docs/screenshots");
+      for (const file of screenshotFiles) {
+        assert.ok(
+          html.includes(`https://raw.githubusercontent.com/pjm4/irish-radio-subtitles/main/docs/screenshots/${file}`),
+          `Expected screenshot ${file} on /`
+        );
+      }
     }
     if (route === "/privacy") {
+      assert.ok(!html.includes('id="lightbox"'));
       assert.ok(!html.includes('<span class="eyebrow">Privacy Policy</span>'));
       assert.ok(!html.includes("Android Package"));
       assert.ok(!html.includes("allowBackup"));

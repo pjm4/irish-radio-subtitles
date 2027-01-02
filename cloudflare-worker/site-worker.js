@@ -15,6 +15,89 @@
 // 180x180 app icons derived from android/app/src/main/res/drawable-nodpi/art_emblem_{light,dark}
 const ICON_LIGHT_URL = "https://raw.githubusercontent.com/pjm4/irish-radio-subtitles/main/cloudflare-worker/icon-light.png";
 const ICON_DARK_URL = "https://raw.githubusercontent.com/pjm4/irish-radio-subtitles/main/cloudflare-worker/icon-dark.jpg";
+const SCREENSHOTS_BASE_URL = "https://raw.githubusercontent.com/pjm4/irish-radio-subtitles/main/docs/screenshots";
+
+const SCREENSHOTS = [
+  {
+    file: "idle-light.png",
+    w: 540,
+    h: 1230,
+    label: "Listen Live",
+    caption: "Welcome screen with one-tap live streaming for RTÉ Raidió na Gaeltachta.",
+    alt: "Clois Gaeilge, Feic Gaeilge welcome screen with Listen Live button for RTÉ Raidió na Gaeltachta",
+  },
+  {
+    file: "live-light.png",
+    w: 540,
+    h: 1230,
+    label: "Live Subtitles",
+    caption: "Live Irish and English subtitles with active word highlighting and phrase notes.",
+    alt: "Clois Gaeilge, Feic Gaeilge live Irish and English subtitles with active word highlighting and phrase notes",
+  },
+  {
+    file: "dialogue-light.png",
+    w: 540,
+    h: 1230,
+    label: "Multi-Speaker",
+    caption: "Multi-speaker dialogue turns with speaker rails and active word highlighting.",
+    alt: "Clois Gaeilge, Feic Gaeilge multi-speaker dialogue turns with speaker rails and active word highlighting",
+  },
+  {
+    file: "word-inspector-light.png",
+    w: 540,
+    h: 1230,
+    label: "Word Inspector",
+    caption: "Tap any Irish word for its base headword, contextual meaning, and dictionary links.",
+    alt: "Clois Gaeilge, Feic Gaeilge Word Inspector showing base headword, contextual meaning, and dictionary links",
+  },
+  {
+    file: "settings-light.png",
+    w: 766,
+    h: 1744,
+    label: "Learning Settings",
+    caption: "Show, Blur, or Hide English subtitles, switch English or Gaeilge UI, and choose a theme.",
+    alt: "Clois Gaeilge, Feic Gaeilge settings for Show, Blur, or Hide English subtitles, English or Gaeilge app language, and Light, Dark, or System theme",
+  },
+  {
+    file: "listening-dark.png",
+    w: 540,
+    h: 1230,
+    label: "Gaeltacht Night",
+    caption: "Gaeltacht Night dark mode listening live to RTÉ Raidió na Gaeltachta.",
+    alt: "Clois Gaeilge, Feic Gaeilge Gaeltacht Night dark mode listening live to RTÉ Raidió na Gaeltachta",
+  },
+  {
+    file: "music-dark.png",
+    w: 540,
+    h: 1230,
+    label: "Music Pause",
+    caption: "Ceol / Music pause card with harp artwork and live soundwave while music plays.",
+    alt: "Clois Gaeilge, Feic Gaeilge dark mode Ceol / Music pause card with harp artwork and live soundwave",
+  },
+  {
+    file: "live-dark.png",
+    w: 540,
+    h: 1230,
+    label: "Live Dark Mode",
+    caption: "Gaeltacht Night dark mode with live multi-speaker Irish and English subtitles.",
+    alt: "Clois Gaeilge, Feic Gaeilge dark mode live multi-speaker Irish and English subtitles with active word highlighting",
+  },
+];
+
+function escapeHtmlAttr(value) {
+  return String(value).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+const SCREENSHOTS_HTML = SCREENSHOTS.map((shot, idx) => {
+  const src = `${SCREENSHOTS_BASE_URL}/${shot.file}`;
+  const loadingAttr = idx >= 4 ? ' loading="lazy"' : "";
+  return `      <figure class="shot">
+        <a class="shot-link" href="${src}" target="_blank" rel="noopener noreferrer" data-shot-index="${idx}" data-shot-title="${escapeHtmlAttr(shot.label)}" data-shot-caption="${escapeHtmlAttr(shot.caption)}">
+          <img src="${src}" alt="${escapeHtmlAttr(shot.alt)}" width="${shot.w}" height="${shot.h}"${loadingAttr} decoding="async" referrerpolicy="no-referrer">
+        </a>
+        <figcaption>${escapeHtmlAttr(shot.label)}</figcaption>
+      </figure>`;
+}).join("\n");
 
 const BRAND_EMBLEM_HTML = `<img class="emblem emblem-light" src="/favicon.png" alt="" width="44" height="44" decoding="async"><img class="emblem emblem-dark" src="/favicon-dark.jpg" alt="" width="44" height="44" decoding="async">`;
 
@@ -34,6 +117,7 @@ html[data-theme="light"] {
   --text-muted: #3F484A;
   --outline: #BFC8C9;
   --shadow: 0 2px 12px rgba(0, 67, 73, 0.05);
+  --shadow-hover: 0 8px 22px rgba(0, 67, 73, 0.14);
   --theme-track: rgba(0, 67, 73, 0.045);
   --theme-border: rgba(0, 67, 73, 0.12);
   --theme-border-hover: rgba(0, 67, 73, 0.24);
@@ -55,6 +139,7 @@ html[data-theme="light"] {
     --text-muted: #BFC8C9;
     --outline: #3F484A;
     --shadow: 0 2px 16px rgba(0, 0, 0, 0.32);
+    --shadow-hover: 0 10px 26px rgba(0, 0, 0, 0.48);
     --theme-track: rgba(255, 255, 255, 0.04);
     --theme-border: rgba(223, 227, 228, 0.12);
     --theme-border-hover: rgba(143, 209, 217, 0.30);
@@ -77,6 +162,7 @@ html[data-theme="dark"] {
   --text-muted: #BFC8C9;
   --outline: #3F484A;
   --shadow: 0 2px 16px rgba(0, 0, 0, 0.32);
+  --shadow-hover: 0 10px 26px rgba(0, 0, 0, 0.48);
   --theme-track: rgba(255, 255, 255, 0.04);
   --theme-border: rgba(223, 227, 228, 0.12);
   --theme-border-hover: rgba(143, 209, 217, 0.30);
@@ -258,6 +344,7 @@ html[data-theme="dark"] .emblem-dark { display: block; }
 @media (prefers-reduced-motion: reduce) {
   .theme-control .theme-thumb,
   .theme-control button,
+  .shot-link,
   body { transition: none !important; }
 }
 h1, h2, h3 {
@@ -296,6 +383,157 @@ a:hover { color: var(--secondary); }
   line-height: 1.65;
   color: var(--text-muted);
   margin-bottom: 0;
+}
+.gallery {
+  margin-bottom: 22px;
+}
+.gallery-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+  flex-wrap: wrap;
+  margin: 4px 2px 12px;
+}
+.gallery-head h2 {
+  margin: 0;
+  font-size: 20px;
+}
+.gallery-hint {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.shots {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.shot {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.shot-link {
+  display: block;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid var(--outline);
+  background: var(--surface-card);
+  box-shadow: var(--shadow);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease, box-shadow 180ms ease;
+}
+.shot-link:hover {
+  transform: translateY(-3px);
+  border-color: var(--primary);
+  box-shadow: var(--shadow-hover);
+}
+.shot-link:focus-visible,
+.lightbox button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.shot-link img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 540 / 1230;
+  object-fit: cover;
+}
+.shot figcaption {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-muted);
+  text-align: center;
+}
+.lightbox {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  max-width: min(480px, 94vw);
+  max-height: 94vh;
+  color: var(--text);
+  overflow: visible;
+}
+.lightbox::backdrop {
+  background: rgba(15, 20, 21, 0.78);
+  backdrop-filter: blur(6px);
+}
+.lb-shell {
+  background: var(--surface-card);
+  border: 1px solid var(--outline);
+  border-radius: 22px;
+  padding: 14px 16px 16px;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.38);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lb-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.lb-title {
+  font-family: "Newsreader", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text);
+  margin-right: auto;
+}
+.lb-count {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.lb-close,
+.lb-nav {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--outline);
+  background: var(--surface-low);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+.lb-close:hover,
+.lb-nav:hover {
+  border-color: var(--primary);
+  background: var(--surface-card);
+  color: var(--primary);
+}
+.lb-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.lb-img {
+  display: block;
+  max-height: min(72vh, 680px);
+  max-width: calc(100% - 88px);
+  width: auto;
+  height: auto;
+  border-radius: 16px;
+  border: 1px solid var(--outline);
+  object-fit: contain;
+}
+.lb-caption {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  text-align: center;
 }
 .grid {
   display: grid;
@@ -356,6 +594,11 @@ footer.site-footer {
   font-size: 13.5px;
   color: var(--text-muted);
 }
+@media (max-width: 620px) {
+  .shots { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .lb-nav { width: 30px; height: 30px; font-size: 18px; }
+  .lb-img { max-width: calc(100% - 76px); }
+}
 @media (max-width: 560px) {
   .wrap { padding: 18px 16px 56px; }
   .header-top { gap: 8px; }
@@ -374,8 +617,8 @@ const THEME_INIT_SCRIPT =
 const THEME_INIT_CSP_HASH = "'sha256-kOJe0zcbf9xqm2uEXV/aI1Ip9HZL4+B/euZXtqmKLSE='";
 
 const CONTACT_SCRIPT =
-  '(function(){var e=[110,97,98,100,126,107,104,100,110,106,108,104,100,97,106,104,77,106,96,108,100,97,35,110,98,96].map(function(n){return String.fromCharCode(n^13)}).join("");document.querySelectorAll("a[data-contact]").forEach(function(a){a.href="mailto:"+e;if(a.dataset.contact==="text"){a.textContent=e;}});var g=document.getElementById("theme-control");if(!g)return;var bs=[].slice.call(g.querySelectorAll("button[data-theme-value]")),r=document.documentElement,mq=window.matchMedia("(prefers-color-scheme: dark)");function mode(){var t=r.dataset.theme;return t==="light"||t==="dark"?t:"system";}function sync(){var m=mode(),d=m==="dark"||(m==="system"&&mq.matches);bs.forEach(function(b){var on=b.dataset.themeValue===m;b.setAttribute("aria-checked",String(on));b.tabIndex=on?0:-1;});var c=d?"#0F1415":"#F6FAFB";document.querySelectorAll("meta[name=theme-color]").forEach(function(el){el.content=c;});var s=document.querySelector("meta[name=color-scheme]");if(s)s.content=d?"dark":"light";}function set(m){if(m==="light"||m==="dark"){r.dataset.theme=m;try{localStorage.setItem("clois_theme",m);}catch(x){}}else{delete r.dataset.theme;try{localStorage.removeItem("clois_theme");}catch(x){}}sync();}sync();bs.forEach(function(b,i){b.addEventListener("click",function(){set(b.dataset.themeValue);});b.addEventListener("keydown",function(ev){var k=ev.key,n=k==="ArrowRight"||k==="ArrowDown"?(i+1)%bs.length:k==="ArrowLeft"||k==="ArrowUp"?(i+bs.length-1)%bs.length:k==="Home"?0:k==="End"?bs.length-1:-1;if(n<0)return;ev.preventDefault();set(bs[n].dataset.themeValue);bs[n].focus();});});if(mq.addEventListener)mq.addEventListener("change",sync);})();';
-const CONTACT_SCRIPT_CSP_HASH = "'sha256-T2B3soeFNqHMvSvl1X3Wbhgw5h1r605Ls5YrmtCW7Vw='";
+  '(function(){var e=[110,97,98,100,126,107,104,100,110,106,108,104,100,97,106,104,77,106,96,108,100,97,35,110,98,96].map(function(n){return String.fromCharCode(n^13)}).join("");document.querySelectorAll("a[data-contact]").forEach(function(a){a.href="mailto:"+e;if(a.dataset.contact==="text"){a.textContent=e;}});var g=document.getElementById("theme-control");if(g){var bs=[].slice.call(g.querySelectorAll("button[data-theme-value]")),r=document.documentElement,mq=window.matchMedia("(prefers-color-scheme: dark)");function mode(){var t=r.dataset.theme;return t==="light"||t==="dark"?t:"system";}function sync(){var m=mode(),d=m==="dark"||(m==="system"&&mq.matches);bs.forEach(function(b){var on=b.dataset.themeValue===m;b.setAttribute("aria-checked",String(on));b.tabIndex=on?0:-1;});var c=d?"#0F1415":"#F6FAFB";document.querySelectorAll("meta[name=theme-color]").forEach(function(el){el.content=c;});var s=document.querySelector("meta[name=color-scheme]");if(s)s.content=d?"dark":"light";}function set(m){if(m==="light"||m==="dark"){r.dataset.theme=m;try{localStorage.setItem("clois_theme",m);}catch(x){}}else{delete r.dataset.theme;try{localStorage.removeItem("clois_theme");}catch(x){}}sync();}sync();bs.forEach(function(b,i){b.addEventListener("click",function(){set(b.dataset.themeValue);});b.addEventListener("keydown",function(ev){var k=ev.key,n=k==="ArrowRight"||k==="ArrowDown"?(i+1)%bs.length:k==="ArrowLeft"||k==="ArrowUp"?(i+bs.length-1)%bs.length:k==="Home"?0:k==="End"?bs.length-1:-1;if(n<0)return;ev.preventDefault();set(bs[n].dataset.themeValue);bs[n].focus();});});if(mq.addEventListener)mq.addEventListener("change",sync);}var lb=document.getElementById("lightbox");if(!lb||!lb.showModal)return;var links=[].slice.call(document.querySelectorAll("a[data-shot-index]")),img=document.getElementById("lb-img"),tit=document.getElementById("lb-title"),cap=document.getElementById("lb-caption"),cnt=document.getElementById("lb-count"),cur=0;function show(i){cur=(i+links.length)%links.length;var a=links[cur],im=a.querySelector("img");img.src=a.href;img.alt=im?im.alt:"";tit.textContent=a.dataset.shotTitle||"";cap.textContent=a.dataset.shotCaption||"";cnt.textContent=(cur+1)+" / "+links.length;}links.forEach(function(a,i){a.addEventListener("click",function(ev){if(ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey||ev.button!==0)return;ev.preventDefault();show(i);if(!lb.open)lb.showModal();});});lb.querySelectorAll("[data-lb-step]").forEach(function(b){b.addEventListener("click",function(){show(cur+Number(b.dataset.lbStep));});});lb.querySelectorAll("[data-lb-close]").forEach(function(b){b.addEventListener("click",function(){lb.close();});});lb.addEventListener("click",function(ev){if(ev.target===lb)lb.close();});lb.addEventListener("keydown",function(ev){if(ev.key==="ArrowLeft"){ev.preventDefault();show(cur-1);}else if(ev.key==="ArrowRight"){ev.preventDefault();show(cur+1);}});})();';
+const CONTACT_SCRIPT_CSP_HASH = "'sha256-pfsVLtYvJLuIlOnHwWUAtkbw09hbWmLuFeozIvkAAYc='";
 
 function renderPage({ title, description, canonicalPath, activeNav, body }) {
   return `<!DOCTYPE html>
@@ -452,6 +695,32 @@ const HOME_HTML = renderPage({
         and English subtitles, multi-speaker dialogue turns, phrase notes, and an interactive Word Inspector.
       </p>
     </section>
+
+    <section class="gallery" aria-label="App screenshots">
+      <div class="gallery-head">
+        <h2>Screenshots</h2>
+        <span class="gallery-hint">Select any screen to enlarge</span>
+      </div>
+      <div class="shots">
+${SCREENSHOTS_HTML}
+      </div>
+    </section>
+
+    <dialog id="lightbox" class="lightbox" aria-labelledby="lb-title">
+      <div class="lb-shell">
+        <div class="lb-bar">
+          <span id="lb-title" class="lb-title"></span>
+          <span id="lb-count" class="lb-count"></span>
+          <button type="button" class="lb-close" data-lb-close aria-label="Close preview">&times;</button>
+        </div>
+        <div class="lb-stage">
+          <button type="button" class="lb-nav lb-prev" data-lb-step="-1" aria-label="Previous screenshot">&#8249;</button>
+          <img id="lb-img" class="lb-img" alt="" referrerpolicy="no-referrer">
+          <button type="button" class="lb-nav lb-next" data-lb-step="1" aria-label="Next screenshot">&#8250;</button>
+        </div>
+        <p id="lb-caption" class="lb-caption"></p>
+      </div>
+    </dialog>
 
     <section class="grid" aria-label="Key features">
       <div class="feature">
@@ -616,7 +885,7 @@ const HTML_HEADERS = {
   "Referrer-Policy": "no-referrer",
   "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
   "Content-Security-Policy":
-    `default-src 'none'; script-src ${THEME_INIT_CSP_HASH} ${CONTACT_SCRIPT_CSP_HASH}; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    `default-src 'none'; script-src ${THEME_INIT_CSP_HASH} ${CONTACT_SCRIPT_CSP_HASH}; style-src 'unsafe-inline'; img-src 'self' data: https://raw.githubusercontent.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
 };
 
 function respond(request, body, status, headers) {
