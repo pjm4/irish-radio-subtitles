@@ -17,7 +17,7 @@
 const ICON_LIGHT_URL = "https://raw.githubusercontent.com/pjm4/irish-radio-subtitles/main/cloudflare-worker/icon-light.png";
 const ICON_DARK_URL = "https://raw.githubusercontent.com/pjm4/irish-radio-subtitles/main/cloudflare-worker/icon-dark.jpg";
 const SCREENSHOTS_BASE_URL = "https://raw.githubusercontent.com/pjm4/irish-radio-subtitles/main/docs/screenshots";
-const OG_PREVIEW_URL = "https://raw.githubusercontent.com/pjm4/irish-radio-subtitles/main/cloudflare-worker/og-preview.png";
+const OG_PREVIEW_URL = "https://raw.githubusercontent.com/pjm4/irish-radio-subtitles/main/cloudflare-worker/og-preview.png?v=2";
 const OG_PREVIEW_FALLBACK_URL = `${SCREENSHOTS_BASE_URL}/live-light.png`;
 const OG_IMAGE_PUBLIC_URL = "https://cloisfeicgaeilge.eu/og-preview.png";
 const OG_IMAGE_ALT =

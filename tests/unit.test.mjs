@@ -580,7 +580,7 @@ test("cloudflare site-worker serves real app icons, tactile theme switch, valid 
     const u = String(targetUrl);
     if (u.endsWith("/cloudflare-worker/icon-light.png")) return new Response(lightFile, { status: 200 });
     if (u.endsWith("/cloudflare-worker/icon-dark.jpg")) return new Response(darkFile, { status: 200 });
-    if (u.endsWith("/cloudflare-worker/og-preview.png")) {
+    if (u.includes("/cloudflare-worker/og-preview.png")) {
       return simulateOg404 ? new Response("not found", { status: 404 }) : new Response(ogFile, { status: 200 });
     }
     if (u.endsWith("/docs/screenshots/live-light.png")) return new Response(lightFile, { status: 200 });
