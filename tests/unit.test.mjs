@@ -531,7 +531,7 @@ test("cloudflare site-worker serves real app icons, tactile theme switch, valid 
     }
     assert.ok(html.includes('src="/favicon.png"') && html.includes('src="/favicon-dark.jpg"'));
     assert.ok(html.includes('property="og:image" content="https://cloisfeicgaeilge.eu/og-preview.png"'), `Expected og:image meta tag on ${route}`);
-    assert.ok(html.includes('property="og:image:width" content="2400"') && html.includes('property="og:image:height" content="1260"'), `Expected og:image dimensions on ${route}`);
+    assert.ok(html.includes('property="og:image:width" content="2640"') && html.includes('property="og:image:height" content="1386"'), `Expected og:image dimensions on ${route}`);
     assert.ok(html.includes('name="twitter:card" content="summary_large_image"'), `Expected twitter:card meta tag on ${route}`);
     assert.ok(csp.includes("img-src 'self' data: https://raw.githubusercontent.com"), `Expected raw GitHub img-src in CSP on ${route}`);
     if (route === "/") {
@@ -571,8 +571,8 @@ test("cloudflare site-worker serves real app icons, tactile theme switch, valid 
   assert.deepEqual([...darkFile.subarray(0, 2)], [0xff, 0xd8]); // JPEG magic
   const ogFile = fs.readFileSync(new URL("../cloudflare-worker/og-preview.png", import.meta.url));
   assert.deepEqual([...ogFile.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]); // PNG magic
-  assert.equal(ogFile.readUInt32BE(16), 2400, "Expected og-preview.png width 2400");
-  assert.equal(ogFile.readUInt32BE(20), 1260, "Expected og-preview.png height 1260");
+  assert.equal(ogFile.readUInt32BE(16), 2640, "Expected og-preview.png width 2640");
+  assert.equal(ogFile.readUInt32BE(20), 1386, "Expected og-preview.png height 1386");
 
   const origFetch = globalThis.fetch;
   let simulateOg404 = false;
