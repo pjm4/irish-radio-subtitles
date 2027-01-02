@@ -5,6 +5,7 @@
  * Attached only to specific public web routes on cloisfeicgaeilge.eu:
  *   - cloisfeicgaeilge.eu/
  *   - cloisfeicgaeilge.eu/privacy*
+ *   - cloisfeicgaeilge.eu/og-preview.png
  *   - cloisfeicgaeilge.eu/favicon*
  *   - cloisfeicgaeilge.eu/apple-touch-icon*
  *   - cloisfeicgaeilge.eu/robots.txt
@@ -16,6 +17,13 @@
 const ICON_LIGHT_URL = "https://raw.githubusercontent.com/pjm4/irish-radio-subtitles/main/cloudflare-worker/icon-light.png";
 const ICON_DARK_URL = "https://raw.githubusercontent.com/pjm4/irish-radio-subtitles/main/cloudflare-worker/icon-dark.jpg";
 const SCREENSHOTS_BASE_URL = "https://raw.githubusercontent.com/pjm4/irish-radio-subtitles/main/docs/screenshots";
+const OG_PREVIEW_URL = "https://raw.githubusercontent.com/pjm4/irish-radio-subtitles/main/cloudflare-worker/og-preview.png";
+const OG_PREVIEW_FALLBACK_URL = `${SCREENSHOTS_BASE_URL}/live-light.png`;
+const OG_IMAGE_PUBLIC_URL = "https://cloisfeicgaeilge.eu/og-preview.png";
+const OG_IMAGE_ALT =
+  "Clois Gaeilge, Feic Gaeilge Android app showing live synchronised Irish and English subtitles and Word Inspector for RTÉ Raidió na Gaeltachta";
+const GOOGLE_GROUP_URL = "https://groups.google.com/g/clois-gaeilge-feic-gaeilge";
+const PLAY_TESTING_URL = "https://play.google.com/apps/testing/eu.cloisfeicgaeilge";
 
 const SCREENSHOTS = [
   {
@@ -384,6 +392,121 @@ a:hover { color: var(--secondary); }
   color: var(--text-muted);
   margin-bottom: 0;
 }
+.beta-card {
+  background: var(--surface-card);
+  border: 1px solid var(--outline);
+  border-radius: 24px;
+  padding: 24px 28px;
+  box-shadow: var(--shadow);
+  margin-bottom: 22px;
+}
+.beta-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.beta-head h2 {
+  margin: 0;
+  font-size: 21px;
+}
+.beta-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 11px;
+  border-radius: 9999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--primary);
+  background: var(--surface-low);
+  border: 1px solid var(--outline);
+}
+.beta-intro {
+  font-size: 15px;
+  margin-bottom: 14px;
+}
+.beta-tip {
+  background: var(--surface-low);
+  border: 1px solid var(--outline);
+  border-left: 3px solid var(--accent);
+  border-radius: 14px;
+  padding: 12px 15px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  margin-bottom: 16px;
+}
+.beta-steps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.beta-step {
+  background: var(--surface-low);
+  border: 1px solid var(--outline);
+  border-radius: 18px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.step-tag {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--secondary);
+}
+.step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 11px 16px;
+  border-radius: 9999px;
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+  text-decoration: none;
+  border: 1.5px solid transparent;
+  transition: transform 150ms ease, background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+.step-btn:hover {
+  transform: translateY(-1px);
+}
+.step-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.step-btn-primary {
+  background: var(--primary);
+  color: var(--on-primary);
+  box-shadow: var(--shadow);
+}
+.step-btn-primary:hover {
+  color: var(--on-primary);
+  box-shadow: var(--shadow-hover);
+}
+.step-btn-secondary {
+  background: var(--surface-card);
+  color: var(--primary);
+  border-color: var(--primary);
+}
+.step-btn-secondary:hover {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.step-note {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.48;
+  color: var(--text-muted);
+}
 .gallery {
   margin-bottom: 22px;
 }
@@ -595,6 +718,7 @@ footer.site-footer {
   color: var(--text-muted);
 }
 @media (max-width: 620px) {
+  .beta-steps { grid-template-columns: 1fr; }
   .shots { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .lb-nav { width: 30px; height: 30px; font-size: 18px; }
   .lb-img { max-width: calc(100% - 76px); }
@@ -608,7 +732,7 @@ footer.site-footer {
   .brand-sub { font-size: 12.5px; }
   .theme-control { --seg-size: 24px; }
   .theme-control svg { width: 13px; height: 13px; }
-  .card { padding: 20px; border-radius: 20px; }
+  .card, .beta-card { padding: 20px; border-radius: 20px; }
 }
 `;
 
@@ -621,6 +745,10 @@ const CONTACT_SCRIPT =
 const CONTACT_SCRIPT_CSP_HASH = "'sha256-pfsVLtYvJLuIlOnHwWUAtkbw09hbWmLuFeozIvkAAYc='";
 
 function renderPage({ title, description, canonicalPath, activeNav, body }) {
+  const canonicalUrl = `https://cloisfeicgaeilge.eu${canonicalPath}`;
+  const safeTitle = escapeHtmlAttr(title);
+  const safeDescription = escapeHtmlAttr(description);
+  const safeOgAlt = escapeHtmlAttr(OG_IMAGE_ALT);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -630,8 +758,23 @@ function renderPage({ title, description, canonicalPath, activeNav, body }) {
   <meta name="theme-color" content="#F6FAFB" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0F1415" media="(prefers-color-scheme: dark)">
   <title>${title}</title>
-  <meta name="description" content="${description}">
-  <link rel="canonical" href="https://cloisfeicgaeilge.eu${canonicalPath}">
+  <meta name="description" content="${safeDescription}">
+  <link rel="canonical" href="${canonicalUrl}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Clois Gaeilge, Feic Gaeilge">
+  <meta property="og:title" content="${safeTitle}">
+  <meta property="og:description" content="${safeDescription}">
+  <meta property="og:url" content="${canonicalUrl}">
+  <meta property="og:image" content="${OG_IMAGE_PUBLIC_URL}">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="${safeOgAlt}">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="${safeTitle}">
+  <meta name="twitter:description" content="${safeDescription}">
+  <meta name="twitter:image" content="${OG_IMAGE_PUBLIC_URL}">
+  <meta name="twitter:image:alt" content="${safeOgAlt}">
   <link rel="icon" type="image/png" sizes="180x180" href="/favicon.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <script>${THEME_INIT_SCRIPT}</script>
@@ -694,6 +837,40 @@ const HOME_HTML = renderPage({
         An open-source Android app for Irish language learners, pairing 24/7 live radio with synchronised Gaeilge
         and English subtitles, multi-speaker dialogue turns, phrase notes, and an interactive Word Inspector.
       </p>
+    </section>
+
+    <section class="beta-card" aria-label="Join the Android closed test">
+      <div class="beta-head">
+        <h2>Join the Android Closed Test</h2>
+        <span class="beta-badge">Google Play Beta</span>
+      </div>
+      <p class="beta-intro">
+        Free, open source, with no ads or tracking. Google Play requires <strong>12 opted-in testers for 14 days</strong>
+        before the app can open publicly. Joining takes under a minute in two steps:
+      </p>
+      <div class="beta-tip">
+        <strong>Opening from an app (such as Cogar)?</strong> Open this page in <strong>Chrome</strong> signed into your
+        <strong>Google Play</strong> account first. In-app browsers are signed out of Google, which hides the
+        <strong>Join group</strong> button.
+      </div>
+      <div class="beta-steps">
+        <div class="beta-step">
+          <span class="step-tag">Step 1</span>
+          <a class="step-btn step-btn-primary" href="${GOOGLE_GROUP_URL}" target="_blank" rel="noopener noreferrer">Join Google Group</a>
+          <p class="step-note">
+            Tap <strong>Join group</strong> at the top (member emails stay hidden from other testers; no mailing list).
+            If you only see <strong>Sign in</strong>, sign in to Google first, then return here and tap Step 1 again.
+          </p>
+        </div>
+        <div class="beta-step">
+          <span class="step-tag">Step 2</span>
+          <a class="step-btn step-btn-secondary" href="${PLAY_TESTING_URL}" target="_blank" rel="noopener noreferrer">Opt In &amp; Install on Google Play</a>
+          <p class="step-note">
+            Tap <strong>Become a tester</strong>, then select <strong>download it on Google Play</strong> on the next
+            screen using the same Google account. Please keep it installed for 14 days.
+          </p>
+        </div>
+      </div>
     </section>
 
     <section class="gallery" aria-label="App screenshots">
@@ -892,20 +1069,38 @@ function respond(request, body, status, headers) {
   return new Response(request.method === "HEAD" ? null : body, { status, headers });
 }
 
-async function serveIcon(request, upstreamUrl, contentType) {
+async function serveAsset(request, upstreamUrl, contentType, fallbackUrl = "") {
   const upstream = await fetch(upstreamUrl, {
-    cf: { cacheEverything: true, cacheTtl: 604800 },
+    cf: {
+      cacheEverything: true,
+      cacheTtlByStatus: { "200-299": 604800, "404": 10, "500-599": 0 },
+    },
   });
-  if (!upstream.ok) {
-    return new Response(null, {
-      status: 502,
-      headers: { "Cache-Control": "no-store" },
+  if (upstream.ok) {
+    return respond(request, upstream.body, 200, {
+      "Content-Type": contentType,
+      "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400",
+      "X-Content-Type-Options": "nosniff",
     });
   }
-  return respond(request, upstream.body, 200, {
-    "Content-Type": contentType,
-    "Cache-Control": "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400",
-    "X-Content-Type-Options": "nosniff",
+  if (fallbackUrl && upstream.status === 404) {
+    const fallback = await fetch(fallbackUrl, {
+      cf: {
+        cacheEverything: true,
+        cacheTtlByStatus: { "200-299": 60, "404": 10, "500-599": 0 },
+      },
+    });
+    if (fallback.ok) {
+      return respond(request, fallback.body, 200, {
+        "Content-Type": contentType,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      });
+    }
+  }
+  return new Response(null, {
+    status: 502,
+    headers: { "Cache-Control": "no-store" },
   });
 }
 
@@ -930,12 +1125,16 @@ export default {
       return Response.redirect(`${url.origin}/privacy`, 301);
     }
 
+    if (pathname === "/og-preview.png") {
+      return serveAsset(request, OG_PREVIEW_URL, "image/png", OG_PREVIEW_FALLBACK_URL);
+    }
+
     if (pathname === "/favicon.png" || pathname === "/favicon.ico" || pathname.startsWith("/apple-touch-icon")) {
-      return serveIcon(request, ICON_LIGHT_URL, "image/png");
+      return serveAsset(request, ICON_LIGHT_URL, "image/png");
     }
 
     if (pathname === "/favicon-dark.jpg") {
-      return serveIcon(request, ICON_DARK_URL, "image/jpeg");
+      return serveAsset(request, ICON_DARK_URL, "image/jpeg");
     }
 
     if (pathname === "/favicon.svg") {

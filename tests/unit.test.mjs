@@ -530,11 +530,18 @@ test("cloudflare site-worker serves real app icons, tactile theme switch, valid 
       assert.ok(footer.includes("Source Code") && footer.includes('data-contact="text"'));
     }
     assert.ok(html.includes('src="/favicon.png"') && html.includes('src="/favicon-dark.jpg"'));
+    assert.ok(html.includes('property="og:image" content="https://cloisfeicgaeilge.eu/og-preview.png"'), `Expected og:image meta tag on ${route}`);
+    assert.ok(html.includes('property="og:image:width" content="1200"') && html.includes('property="og:image:height" content="630"'), `Expected og:image dimensions on ${route}`);
+    assert.ok(html.includes('name="twitter:card" content="summary_large_image"'), `Expected twitter:card meta tag on ${route}`);
     assert.ok(csp.includes("img-src 'self' data: https://raw.githubusercontent.com"), `Expected raw GitHub img-src in CSP on ${route}`);
     if (route === "/") {
       assert.ok(!html.includes('class="actions"'));
       assert.ok(!html.includes('class="eyebrow"'));
       assert.ok(html.includes("<h1>") && html.includes("Landscape Mode") && html.includes("English or Irish"));
+      assert.ok(html.includes("https://groups.google.com/g/clois-gaeilge-feic-gaeilge"), "Expected Google Group closed-test CTA on /");
+      assert.ok(html.includes("https://play.google.com/apps/testing/eu.cloisfeicgaeilge"), "Expected Play testing CTA on /");
+      assert.ok(!html.includes("store/apps/details?id=eu.cloisfeicgaeilge"), "Do not expose pre-opt-in 404 Play Store link on /");
+      assert.ok(!html.includes(".apk"), "Do not include direct APK sideload link while collecting Play closed testers");
       assert.ok(html.includes('id="lightbox"') && html.includes('class="shots"'));
       const screenshotFiles = fs
         .readdirSync(new URL("../docs/screenshots", import.meta.url))
@@ -549,6 +556,7 @@ test("cloudflare site-worker serves real app icons, tactile theme switch, valid 
     }
     if (route === "/privacy") {
       assert.ok(!html.includes('id="lightbox"'));
+      assert.ok(!html.includes("Join the Android Closed Test"));
       assert.ok(!html.includes('<span class="eyebrow">Privacy Policy</span>'));
       assert.ok(!html.includes("Android Package"));
       assert.ok(!html.includes("allowBackup"));
@@ -561,12 +569,21 @@ test("cloudflare site-worker serves real app icons, tactile theme switch, valid 
   assert.deepEqual([...lightFile.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]); // PNG magic
   const darkFile = fs.readFileSync(new URL("../cloudflare-worker/icon-dark.jpg", import.meta.url));
   assert.deepEqual([...darkFile.subarray(0, 2)], [0xff, 0xd8]); // JPEG magic
+  const ogFile = fs.readFileSync(new URL("../cloudflare-worker/og-preview.png", import.meta.url));
+  assert.deepEqual([...ogFile.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]); // PNG magic
+  assert.equal(ogFile.readUInt32BE(16), 1200, "Expected og-preview.png width 1200");
+  assert.equal(ogFile.readUInt32BE(20), 630, "Expected og-preview.png height 630");
 
   const origFetch = globalThis.fetch;
+  let simulateOg404 = false;
   globalThis.fetch = async (targetUrl) => {
     const u = String(targetUrl);
     if (u.endsWith("/cloudflare-worker/icon-light.png")) return new Response(lightFile, { status: 200 });
     if (u.endsWith("/cloudflare-worker/icon-dark.jpg")) return new Response(darkFile, { status: 200 });
+    if (u.endsWith("/cloudflare-worker/og-preview.png")) {
+      return simulateOg404 ? new Response("not found", { status: 404 }) : new Response(ogFile, { status: 200 });
+    }
+    if (u.endsWith("/docs/screenshots/live-light.png")) return new Response(lightFile, { status: 200 });
     return new Response("not found", { status: 404 });
   };
   try {
@@ -581,6 +598,18 @@ test("cloudflare site-worker serves real app icons, tactile theme switch, valid 
     assert.equal(darkIcon.headers.get("Content-Type"), "image/jpeg");
     const jpgBytes = new Uint8Array(await darkIcon.arrayBuffer());
     assert.deepEqual([...jpgBytes.slice(0, 2)], [0xff, 0xd8]);
+
+    const ogPreview = await siteWorker.fetch(new Request("https://cloisfeicgaeilge.eu/og-preview.png"));
+    assert.equal(ogPreview.status, 200);
+    assert.equal(ogPreview.headers.get("Content-Type"), "image/png");
+    assert.ok((ogPreview.headers.get("Cache-Control") || "").includes("s-maxage=604800"));
+    const ogBytes = new Uint8Array(await ogPreview.arrayBuffer());
+    assert.deepEqual([...ogBytes.slice(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+
+    simulateOg404 = true;
+    const ogFallback = await siteWorker.fetch(new Request("https://cloisfeicgaeilge.eu/og-preview.png"));
+    assert.equal(ogFallback.status, 200);
+    assert.equal(ogFallback.headers.get("Cache-Control"), "no-store");
   } finally {
     globalThis.fetch = origFetch;
   }
